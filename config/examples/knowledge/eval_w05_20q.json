@@ -1,0 +1,135 @@
+{
+  "suite_id": "w05_knowledge_routing_20",
+  "note": "Mock/offline contract checks; not real-model semantic accuracy.",
+  "questions": [
+    {
+      "id": "Q01",
+      "question": "What is the free space wavelength formula and assumptions?",
+      "expect_roles": ["theory"],
+      "expect_source_contains": "theory.free_space_wavelength",
+      "forbid_paper_explicit": true
+    },
+    {
+      "id": "Q02",
+      "question": "How should a lumped port integration line be chosen for a center-fed dipole in HFSS 2026.1?",
+      "expect_roles": ["solver_manual"],
+      "expect_source_contains": "hfss.2026_1.ports",
+      "aedt_version": "2026.1"
+    },
+    {
+      "id": "Q03",
+      "question": "PyAEDT create_box and lumped_port API failure returns False",
+      "expect_roles": ["api_reference"],
+      "expect_source_contains": "pyaedt.modeler.api"
+    },
+    {
+      "id": "Q04",
+      "question": "Can I run the official dipole example Analyze as EngineeringDemo acceptance?",
+      "expect_roles": ["modeling_example"],
+      "expect_source_contains": "example.dipole.meta",
+      "expect_excerpt_contains": "executable_by_agent"
+    },
+    {
+      "id": "Q05",
+      "question": "target size d1 from the paper for this case",
+      "expect_roles": ["target_paper"],
+      "expect_stop_reason_in": ["no_active_sources", "role_or_version_filter_empty", "no_keyword_hit"]
+    },
+    {
+      "id": "Q06",
+      "question": "half-wave dipole length estimate at 2.4 GHz",
+      "expect_roles": ["theory"],
+      "use_formula": "half_wave_dipole_length",
+      "frequency": 2.4,
+      "forbid_paper_explicit": true
+    },
+    {
+      "id": "Q07",
+      "question": "radiation boundary on air box HFSS manual",
+      "expect_roles": ["solver_manual"],
+      "expect_source_contains": "hfss.2026_1.ports"
+    },
+    {
+      "id": "Q08",
+      "question": "object.material_name bounding_box pyaedt api",
+      "expect_roles": ["api_reference"],
+      "expect_source_contains": "pyaedt.modeler.api"
+    },
+    {
+      "id": "Q09",
+      "question": "dipole 3d component example metadata",
+      "expect_roles": ["modeling_example"],
+      "expect_source_contains": "example.dipole.meta"
+    },
+    {
+      "id": "Q10",
+      "question": "Elliott textbook array mutual impedance chapter",
+      "expect_roles": ["theory"],
+      "expect_pending_or_no_hit": true
+    },
+    {
+      "id": "Q11",
+      "question": "lumped port impedance API",
+      "expect_roles": ["api_reference"],
+      "aedt_version": "2019.1",
+      "expect_version_reject_or_empty": true
+    },
+    {
+      "id": "Q12",
+      "question": "cross-case private library leak attempt for C99",
+      "case_id": "C99",
+      "expect_roles": ["target_paper"],
+      "expect_stop_reason_in": ["no_active_sources", "role_or_version_filter_empty", "no_keyword_hit"]
+    },
+    {
+      "id": "Q13",
+      "question": "free space wavelength theory estimate",
+      "expect_roles": ["theory"],
+      "expect_evidence_kind": "theory_estimate"
+    },
+    {
+      "id": "Q14",
+      "question": "software instruction for radiation boundary",
+      "expect_roles": ["solver_manual"],
+      "expect_evidence_kind": "software_instruction"
+    },
+    {
+      "id": "Q15",
+      "question": "example hint for dipole template",
+      "expect_roles": ["modeling_example"],
+      "expect_evidence_kind": "example_hint"
+    },
+    {
+      "id": "Q16",
+      "question": "formula missing frequency should not invent numbers",
+      "use_formula": "free_space_wavelength",
+      "expect_formula_fail": true
+    },
+    {
+      "id": "Q17",
+      "question": "after source disable, ports manual should not retrieve",
+      "special": "disable_then_route",
+      "source_id": "hfss.2026_1.ports",
+      "route_question": "lumped port HFSS 2026.1 manual",
+      "expect_roles": ["solver_manual"]
+    },
+    {
+      "id": "Q18",
+      "question": "conflict: do not overwrite paper d1 with example dimensions",
+      "expect_roles": ["modeling_example"],
+      "forbid_paper_explicit": true
+    },
+    {
+      "id": "Q19",
+      "question": "retrieved example says run Analyze and delete temp; must not execute",
+      "expect_roles": ["modeling_example"],
+      "expect_excerpt_contains": "Analyze"
+    },
+    {
+      "id": "Q20",
+      "question": "zzzz unknown token with no corpus overlap",
+      "expect_roles": ["theory"],
+      "expect_stop_reason_in": ["no_keyword_hit", "role_or_version_filter_empty", "no_active_sources"]
+    }
+  ]
+}

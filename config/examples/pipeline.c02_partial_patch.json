@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "owner": "antenna_agent.pipeline_config",
+  "case_id": "C02",
+  "mode": "scripted",
+  "run_id": "c02_partial_patch_b7",
+  "family_id": "microstrip_probe_fed_patch",
+  "design_name": "C02_PartialPatch",
+  "run_modeling_build": true,
+  "build_partial_patch": true,
+  "acknowledge_partial_patch": true,
+  "modeling_dry_run": true,
+  "paper_dims": true,
+  "patch_geometry": {
+    "patch_side_mm": 11.6,
+    "substrate_side_mm": 11.6,
+    "substrate_height_mm": 1.6,
+    "ground_side_mm": 11.6,
+    "probe_size_mm": 0.5,
+    "air_padding_mm": 10.0,
+    "height_status": "operator_supplied_figure_unconfirmed"
+  },
+  "assumptions": [
+    "Partial patch only — SRR and switches omitted",
+    "substrate_height_mm is operator-supplied pending figure confirmation; not invented zero",
+    "migration_success remains false until SRR+switch support + solve evidence"
+  ],
+  "allow_live_analyze": false,
+  "solve_authorized": false,
+  "notes": [
+    "Silent dipole build remains refused by structure_support",
+    "This path never claims complete C02 reproduction"
+  ]
+}

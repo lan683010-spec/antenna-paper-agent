@@ -1,0 +1,8 @@
+Section 1. Antenna geometry
+The magnetoelectric dipole element uses length_demo = 1.20 mm as the explicit paper value.
+Fig. 1 Geometry of the single element showing length_demo on the radiator arm.
+
+---PAGE---
+Section 2. Feed and ports
+Port count for case_alpha prototype is 2. The feed gap Xf is mentioned as unknown in this synthetic page.
+Fig. 2 Feed sketch; image dimensions are not machine-parsed in W01.

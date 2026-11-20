@@ -1,0 +1,57 @@
+.venv/
+.venv-agent/
+.cache/
+models/
+.chroma/
+indexes/
+*.bin
+*.onnx
+huggingface/
+.hf_cache/
+sentence-transformers/
+__pycache__/
+.pytest_cache/
+.env
+logs/
+reports/
+hfss_work/
+*.aedt.lock
+.tmp/
+.scratch_test/
+.pytest_basetemp*/
+
+# Local configuration and credentials (examples remain shareable)
+.env.*
+!.env.example
+config/local/
+config/hfss.json
+
+# Generated files and local machine/development records
+.ruff_cache/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+artifacts/
+data/local/
+cases/local/
+开发文档/
+.vscode/
+*.code-workspace
+
+# Native solver projects and results are reviewed separately
+*.aedt
+*.aedtz
+*.aedtresults/
+
+# Local packaging / verification scratch
+*.whl
+.g01_verify*/
+.build_pkg/
+dist_packages/
+.venv-parse/
+.venv-parse*/
+.venv-rag/
+demo_runs/
+batch.log
+knowledge_packs/private/

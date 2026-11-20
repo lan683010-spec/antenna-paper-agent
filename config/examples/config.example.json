@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "case_id": "synthetic-case-001",
+  "design_name": "SyntheticDesign",
+  "port_count": 8,
+  "mode": "mock",
+  "geometry_verified": true,
+  "parameters": [
+    {
+      "name": "length_demo",
+      "raw_expression": "1.0mm",
+      "value": 1.0,
+      "unit": "mm",
+      "source_status": "verified",
+      "evidence_ids": ["synthetic-fixture-001"]
+    }
+  ],
+  "fixture_notice": "Synthetic offline fixture only; not a paper parameter or HFSS result."
+}

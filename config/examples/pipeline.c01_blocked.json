@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "owner": "antenna_agent.pipeline_config",
+  "case_id": "C01",
+  "mode": "live",
+  "run_id": "w10_c01_blocked",
+  "design_name": null,
+  "setup_name": null,
+  "port_order": null,
+  "frequencies_ghz": null,
+  "allow_live_analyze": false,
+  "solve_authorized": false,
+  "notes": [
+    "C01 live path must block on missing geometry/setup/authorization",
+    "Do not invent EngineeringDemo defaults"
+  ]
+}

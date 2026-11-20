@@ -1,0 +1,14 @@
+{
+  "kind": "example_artifact",
+  "title": "Official PyAEDT HFSS dipole example (metadata only)",
+  "url": "https://examples.aedt.docs.pyansys.com/version/dev/examples/high_frequency/antenna/dipole.html",
+  "aedt_version": "2026.1",
+  "uses_3d_component": true,
+  "contains_analyze": true,
+  "contains_temp_cleanup": true,
+  "executable_by_agent": false,
+  "adaptation": "Use as modeling_example hint only; map ideas into whitelist ModelingPlan. The upstream example may call Analyze and temp cleanup — do not execute those commands from retrieval. Do not run the example script as a substitute for EngineeringDemo builder acceptance.",
+  "parameters_note": "Example dimensions are not paper_explicit for any case.",
+  "file_hash": null,
+  "license_note": "Follow Ansys/PyAEDT example license; do not vendor private binaries into git."
+}

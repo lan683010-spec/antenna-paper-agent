@@ -1,0 +1,9 @@
+{
+  "allowed_shared_libraries": [
+    "shared_theory",
+    "shared_hfss_2026_1",
+    "shared_pyaedt",
+    "shared_examples"
+  ],
+  "note": "Program-granted whitelist only. Models cannot enlarge this list."
+}

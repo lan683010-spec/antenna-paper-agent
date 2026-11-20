@@ -1,0 +1,77 @@
+{
+  "owner": "antenna_agent.structure_support",
+  "case_id": "C02",
+  "paper": {
+    "title": "Reconfigurable high Gain split Ring Resonator Microstrip Patch Antenna",
+    "arxiv_id": "1802.02083",
+    "url": "https://arxiv.org/abs/1802.02083",
+    "source_rel": "cases/C02/paper.pdf",
+    "sha256": "239b11ea393cf5b18642428cb7d94f8f51d208519df13196e9b5307f24286b06"
+  },
+  "structure_summary": {
+    "radiator": "square microstrip patch",
+    "feed": "coaxial probe",
+    "add_on": "split-ring resonator (SRR) + switching for reconfigurability",
+    "ports": 1,
+    "solver_in_paper": "HFSS"
+  },
+  "builder_support": {
+    "center_fed_straight_dipole": "unsupported_for_this_geometry",
+    "microstrip_probe_fed_patch": "partial_builder_available",
+    "microstrip_patch_box_approx": "partial_candidate_only",
+    "srr_and_switches": "unsupported_by_current_BUILDER_OPERATIONS",
+    "decision": "refuse_silent_build_as_dipole; allow_explicit_partial_patch_only; require acknowledge_partial_patch"
+  },
+  "partial_patch_path": {
+    "family_id": "microstrip_probe_fed_patch",
+    "requires": [
+      "acknowledge_partial_patch=true",
+      "explicit geometry including substrate_height_mm (not invented)",
+      "modeling_plan_rel or build_partial_patch"
+    ],
+    "omitted": ["srr", "switches"],
+    "migration_success_remains": false,
+    "note": "Partial patch geometry ≠ complete paper reproduction"
+  },
+  "extracted_dimensions": [
+    {
+      "symbol": "patch_side",
+      "value_mm": 11.6,
+      "status": "paper_explicit_text",
+      "quote": "patch dimension 11.6×11.6 mm2",
+      "note": "Square patch L=W=11.60 mm also stated"
+    },
+    {
+      "symbol": "substrate_stack_mention",
+      "value_mm": 1.60,
+      "status": "mention_needs_figure_confirm",
+      "quote": "1.60 ×11.60mm2",
+      "note": "OCR/layout ambiguous; do not treat as confirmed substrate height alone"
+    },
+    {
+      "symbol": "band_ghz",
+      "value": [5.0, 9.0],
+      "status": "paper_explicit_range",
+      "quote": "frequency range of 5-9 GHz"
+    }
+  ],
+  "gaps": [
+    "Full Table geometry for SRR ring widths/gaps not reliably extracted from text layer",
+    "Dielectric constant / substrate product name not confirmed in first-pass text extract",
+    "Switch ON/OFF geometry states need figure+table binding before build",
+    "Current offline builder whitelist cannot claim SRR+switch fidelity",
+    "substrate_height_mm still needs figure/table confirmation before treating as paper fact"
+  ],
+  "offline_ready": {
+    "paper_registered": true,
+    "migration_preflight": "registered_for_migration_preflight",
+    "migration_success": false,
+    "partial_patch_factory": true,
+    "solve_authorized": false,
+    "next": [
+      "Bind table/figure dimensions with page evidence ids",
+      "Use microstrip_probe_fed_patch only with acknowledge_partial_patch; never claim full reproduction",
+      "Do not claim C02 reproduction until SRR+switch support + solve evidence exist"
+    ]
+  }
+}

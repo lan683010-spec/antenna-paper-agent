@@ -1,0 +1,59 @@
+{
+  "owner": "antenna_agent.knowledge_pack_manifest",
+  "note": "Store private PDFs under knowledge_packs/private/ with access=private_shared. Retrieval requires both the workspace library whitelist and an explicit private-source grant in the task policy.",
+  "sources": [
+    {
+      "source_id": "example.theory.card",
+      "scope": "shared",
+      "library_id": "shared_theory",
+      "knowledge_role": "theory",
+      "title": "Theory card",
+      "version": "v1",
+      "path_rel": "config/examples/knowledge/shared/theory_microstrip_patch.json",
+      "access": "public_sample"
+    },
+    {
+      "source_id": "example.hfss.manual",
+      "scope": "shared",
+      "library_id": "shared_hfss_2026_1",
+      "knowledge_role": "solver_manual",
+      "title": "HFSS manual excerpt",
+      "version": "v1",
+      "path_rel": "config/examples/knowledge/shared/hfss_2026_1_setup_boundaries.md",
+      "access": "public_sample",
+      "aedt_version": "2026.1"
+    },
+    {
+      "source_id": "example.pyaedt.api",
+      "scope": "shared",
+      "library_id": "shared_pyaedt",
+      "knowledge_role": "api_reference",
+      "title": "PyAEDT API card",
+      "version": "v1",
+      "path_rel": "config/examples/knowledge/shared/pyaedt_whitelist_modeling_ops.md",
+      "access": "public_sample"
+    },
+    {
+      "source_id": "example.ieee.terms",
+      "scope": "shared",
+      "library_id": "shared_theory",
+      "knowledge_role": "theory",
+      "title": "IEEE antenna terms",
+      "version": "v1",
+      "path_rel": "config/examples/knowledge/shared/ieee_antenna_terms_reference.md",
+      "access": "public_sample"
+    },
+    {
+      "source_id": "example.experience.template",
+      "scope": "shared",
+      "library_id": "shared_examples",
+      "knowledge_role": "validated_experience",
+      "title": "Experience template",
+      "version": "template",
+      "path_rel": "config/examples/knowledge/shared/experience_card_template.json",
+      "access": "public_sample",
+      "status": "pending",
+      "pending_reason": "template"
+    }
+  ]
+}

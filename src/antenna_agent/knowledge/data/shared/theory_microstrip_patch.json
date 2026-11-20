@@ -1,0 +1,25 @@
+{
+  "kind": "formula_record",
+  "formula_id": "microstrip_patch_estimate",
+  "title": "Microstrip patch transmission-line sizing (synthetic card)",
+  "equations": [
+    "λ0 = c / f",
+    "W = (λ0 / 2) √(2 / (εr + 1))",
+    "εeff = (εr + 1) / 2 + (εr − 1) / (2 √(1 + 12h/W))",
+    "ΔL = 0.412h ((εeff + 0.3) / (εeff − 0.258)) ((W/h + 0.264) / (W/h + 0.8))",
+    "L_eff = λ0 / (2 √εeff)",
+    "L = L_eff − 2ΔL"
+  ],
+  "symbols": {
+    "f": "Resonant frequency in Hz",
+    "c": "Free-space wave speed in m/s",
+    "εr": "Relative substrate permittivity, dimensionless",
+    "εeff": "Effective permittivity, dimensionless",
+    "h": "Substrate height in m",
+    "λ0, W, L_eff, ΔL, L": "Free-space wavelength, width, effective length, one-edge extension and physical length in m"
+  },
+  "assumptions": ["Thin single-layer substrate", "Rectangular patch in the dominant mode", "Feed tuning and finite ground effects omitted"],
+  "source_hint": "Milica Marković, Modern Antenna Design, Sacramento State, equations 4–7, https://athena.ecs.csus.edu/~milica/EEE212/PROJ/Patch.pdf",
+  "scope": "theory_estimate",
+  "paper_explicit": false
+}

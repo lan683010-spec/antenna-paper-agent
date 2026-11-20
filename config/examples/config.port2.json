@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "case_id": "synthetic-case-port2",
+  "design_name": "SyntheticDesignP2",
+  "port_count": 2,
+  "mode": "replay",
+  "geometry_verified": true,
+  "parameters": [
+    {
+      "name": "length_demo",
+      "raw_expression": "1.0mm",
+      "value": 1.0,
+      "unit": "mm",
+      "source_status": "paper_explicit",
+      "evidence_ids": ["synthetic-fixture-p2"]
+    }
+  ],
+  "fixture_notice": "Synthetic offline fixture only; not a paper parameter or HFSS result."
+}

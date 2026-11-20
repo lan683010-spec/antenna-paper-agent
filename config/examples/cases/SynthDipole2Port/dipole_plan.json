@@ -1,0 +1,28 @@
+{
+  "case_id": "SynthDipole2Port",
+  "family_id": "center_fed_straight_dipole",
+  "design_name": "TwoPortSynth",
+  "project_name": "EngineeringDemo_dipole",
+  "length_unit": "mm",
+  "assumptions": [
+    "Engineering dimensions for builder validation only",
+    "Not paper-extracted; not C01 or C02 reproduction evidence"
+  ],
+  "geometry": {
+    "arm_length": 30.0,
+    "arm_width": 2.0,
+    "arm_thickness": 0.2,
+    "feed_gap": 1.0,
+    "port_width": 2.0,
+    "air_padding": 20.0
+  },
+  "materials": {
+    "conductor": "pec",
+    "air": "vacuum"
+  },
+  "port": {
+    "name": "LumpPort1",
+    "impedance_ohm": 50.0,
+    "integration_line": "x"
+  }
+}

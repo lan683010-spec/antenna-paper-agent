@@ -1,0 +1,80 @@
+name: offline-ci
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  source-core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install packaging helpers and offline core test deps
+        run: |
+          python -m pip install "setuptools>=68" wheel
+          python -m pip install -e ".[dev]"
+      - name: Run offline core tests (no framework/model downloads)
+        run: |
+          python -m pytest tests -q -m "not embedding" --ignore=tests/test_workflow_f01.py --ignore=tests/test_rag_f02.py --ignore=tests/test_rag_f03.py
+        env:
+          ANTENNA_AGENT_WORKSPACE: ""
+
+  source-workflow-rag-light:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install workflow/rag extras without embedding suite
+        run: |
+          python -m pip install "setuptools>=68" wheel
+          python -m pip install -e ".[dev,workflow,rag]"
+      - name: Run F01/F02/F03 and Agentic persistence tests (skip embedding-marked)
+        run: |
+          python -m pytest \
+            tests/test_workflow_f01.py \
+            tests/test_rag_f02.py \
+            tests/test_rag_f03.py \
+            tests/test_agent_w02.py \
+            tests/test_agent_w02r.py \
+            tests/test_agent_w02r2.py \
+            -q -m "not embedding"
+        env:
+          ANTENNA_AGENT_WORKSPACE: ""
+          HF_HUB_OFFLINE: "1"
+          TRANSFORMERS_OFFLINE: "1"
+
+  install-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install build tools
+        run: python -m pip install "setuptools>=68" wheel build
+      - name: Build wheel (no isolation)
+        run: python -m build --wheel --outdir ./dist --no-isolation
+      - name: Create clean install environment
+        run: |
+          python -m venv .ci_run_venv
+          .ci_run_venv/bin/python -m pip install --upgrade pip
+          .ci_run_venv/bin/python -m pip install --no-index --no-deps dist/*.whl
+      - name: Install-state smoke (no PYTHONPATH)
+        run: |
+          unset PYTHONPATH || true
+          unset ANTENNA_AGENT_WORKSPACE || true
+          mkdir -p .ci_smoke_scratch
+          # Version comes from installed package (single source); do not hardcode.
+          .ci_run_venv/bin/python scripts/g01p_install_smoke.py \
+            --examples-src config/examples \
+            --scratch .ci_smoke_scratch \
+            --report .ci_smoke_scratch/report.json

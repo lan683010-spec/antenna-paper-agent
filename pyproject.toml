@@ -1,0 +1,63 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "antenna-agent"
+dynamic = ["version"]
+description = "AI antenna paper reproduction agent (offline core + optional workflow/RAG)"
+readme = "README.md"
+requires-python = ">=3.11"
+# License intentionally unset until the repository owner chooses one.
+dependencies = []
+
+[project.optional-dependencies]
+hfss = []
+dev = [
+  "pytest>=8",
+]
+workflow = [
+  "langgraph>=0.2",
+  "langgraph-checkpoint-sqlite>=2.0",
+]
+rag = [
+  "langchain-core>=0.3",
+  "langchain-text-splitters>=0.3",
+  "pypdf>=5",
+  "chromadb>=0.5",
+  "sentence-transformers>=3",
+]
+agent = [
+  "antenna-agent[workflow,rag,dev]",
+]
+http = [
+  "fastapi>=0.115",
+  "uvicorn>=0.30",
+  "pydantic>=2",
+]
+delivery = [
+  "reportlab>=4.0",
+]
+api = [
+  "antenna-agent[http,delivery]",
+]
+
+[project.scripts]
+antenna-agent = "antenna_agent.cli:main"
+
+[tool.setuptools.dynamic]
+version = {attr = "antenna_agent.__version__"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+antenna_agent = ["knowledge/data/**/*", "data/demo/**/*", "ui/static/**/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-p no:cacheprovider"
+markers = [
+  "embedding: tests that download/load local embedding weights",
+]

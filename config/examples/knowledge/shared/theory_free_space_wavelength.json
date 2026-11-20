@@ -1,0 +1,24 @@
+{
+  "kind": "formula_record",
+  "formula_id": "free_space_wavelength",
+  "expression": "lambda_0 = c0 / f",
+  "symbols": {
+    "c0": "speed of light in vacuum, 299792458 m/s",
+    "f": "frequency",
+    "lambda_0": "free-space wavelength"
+  },
+  "dimensions": {
+    "c0": "m/s",
+    "f": "1/s",
+    "lambda_0": "m"
+  },
+  "assumptions": [
+    "Free space / vacuum",
+    "Relative permittivity = 1",
+    "Relative permeability = 1"
+  ],
+  "section": "synthetic theory sample for W05 routing tests",
+  "equation_no": "T-1",
+  "verified": "synthetic_sample",
+  "note": "Not from a purchased textbook; management/routing fixture only."
+}

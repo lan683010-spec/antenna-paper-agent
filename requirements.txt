@@ -1,0 +1,5 @@
+# HFSS 2026 R1用的直接依赖；完整成功环境见requirements.lock.txt。
+pyaedt==1.8.0
+matplotlib>=3.9,<4
+pytest>=8,<10
+python-dotenv>=1,<2

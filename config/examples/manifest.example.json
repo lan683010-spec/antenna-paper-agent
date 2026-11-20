@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "files": [
+    "config/examples/config.example.json",
+    "config/examples/config.port1.json"
+  ]
+}

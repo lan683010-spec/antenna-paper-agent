@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "owner": "antenna_agent.pipeline_config",
+  "case_id": "EngineeringDemo",
+  "mode": "scripted",
+  "run_id": "w10_demo_mainline",
+  "design_name": "DipoleDemo",
+  "setup_name": "Setup1",
+  "port_order": ["P1"],
+  "frequencies_ghz": [8.0, 10.0, 12.0],
+  "metric": "reflection_db",
+  "target_value_db": -10.0,
+  "tolerance_db": 50.0,
+  "allow_live_analyze": false,
+  "solve_authorized": false,
+  "notes": [
+    "Offline production mainline rehearsal",
+    "Synthetic — not a live HFSS pass"
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "owner": "antenna_agent.pipeline_config",
+  "case_id": "C02",
+  "mode": "scripted",
+  "run_id": "c02_offline_prep",
+  "design_name": "C02_PatchSRR_PendingSupport",
+  "setup_name": "Setup1",
+  "port_order": ["P1"],
+  "frequencies_ghz": [5.0, 5.9, 7.0],
+  "metric": "reflection_db",
+  "allow_live_analyze": false,
+  "solve_authorized": false,
+  "run_modeling_build": false,
+  "notes": [
+    "C02 uses arXiv:1802.02083 original PDF under cases/C02/paper.pdf",
+    "SRR+switch geometry is outside current builder whitelist — offline prep only",
+    "Not a migration success claim; not a product pass"
+  ]
+}

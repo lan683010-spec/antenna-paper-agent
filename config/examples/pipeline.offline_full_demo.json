@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "owner": "antenna_agent.pipeline_config",
+  "case_id": "EngineeringDemo",
+  "mode": "scripted",
+  "run_id": "offline_full_demo",
+  "design_name": "DipoleDemo",
+  "setup_name": "Setup1",
+  "port_order": ["P1"],
+  "frequencies_ghz": [8.0, 10.0, 12.0],
+  "metric": "reflection_db",
+  "target_value_db": -10.0,
+  "tolerance_db": 50.0,
+  "paper_rel": "cases/EngineeringDemo/paper_en.txt",
+  "symbols": ["arm_length", "feed_gap", "d1"],
+  "rebuild_evidence": true,
+  "question": "Propose a shorter arm_length variant for the EngineeringDemo dipole using retrieved evidence",
+  "retrieve_question": "arm_length feed_gap dipole geometry",
+  "top_k": 5,
+  "run_agent": true,
+  "agent_mode": "mock",
+  "agent_proposal_variants": [
+    {
+      "id": "demo_shorter_arm",
+      "parameters": {
+        "length_mm": 28.0,
+        "frequencies_ghz": [8.0, 10.0, 12.0]
+      }
+    }
+  ],
+  "agent_proposal_notes": [
+    "Offline mock tool-loop proposal for full-demo entry",
+    "Synthetic — not a live DeepSeek call"
+  ],
+  "max_model_requests": 8,
+  "max_tool_calls": 12,
+  "run_modeling_build": true,
+  "modeling_dry_run": true,
+  "dipole_config": "config/examples/cases/EngineeringDemo/dipole_plan.json",
+  "build_delivery": true,
+  "delivery_type": "offline_partial",
+  "fail_on_upstream": true,
+  "allow_live_analyze": false,
+  "solve_authorized": false,
+  "notes": [
+    "One-command offline full demo: evidence→RAG→mock agent→modeling→scripted solve→report→partial delivery",
+    "Not a live HFSS or paid API pass"
+  ]
+}

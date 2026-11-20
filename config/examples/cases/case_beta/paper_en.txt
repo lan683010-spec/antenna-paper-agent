@@ -1,0 +1,8 @@
+Section 1. Another paper, same symbol
+In case_beta, the symbol length_demo = 0.85 mm appears. This is intentionally different from case_alpha.
+Fig. 1 Beta element drawing (synthetic).
+
+---PAGE---
+Section 2. Conflict note
+A later paragraph mistakenly restates length_demo = 0.90 mm, creating an in-paper conflict for evaluation.
+No value is provided for unknown_token_zeta.

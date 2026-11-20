@@ -1,0 +1,46 @@
+{
+  "case_id": "C01",
+  "owner": "antenna_agent.case_known_doubts",
+  "schema_version": 1,
+  "note": "Case-local development doubts only. Not blind findings. Not correction authorization.",
+  "issues": [
+    {
+      "issue_id": "C01_d1_d2_geometry_reference",
+      "symbols": ["d1", "d2"],
+      "kind": "geometry_reference_ambiguity",
+      "known_from_development": true,
+      "candidates": [
+        {
+          "interpretation": "Table I printed values as absolute dimensions",
+          "status": "candidate"
+        },
+        {
+          "interpretation": "Arrow endpoints / reference points may differ from table",
+          "status": "candidate"
+        }
+      ],
+      "needs_check": [
+        "Fig.2 arrow endpoints for d1/d2",
+        "unit consistency with surrounding geometry",
+        "equivalence vs engineering variables before any edit"
+      ],
+      "current_conclusion": "Paper text may state values; geometry_equivalence_verified remains false until reference points are checked. Not a solver correction authorization.",
+      "correction_verified": false,
+      "geometry_equivalence_verified": false
+    },
+    {
+      "issue_id": "C01_Xf_feed_offset",
+      "symbols": ["Xf"],
+      "kind": "feed_offset_ambiguity",
+      "known_from_development": true,
+      "candidates": [
+        {"interpretation": "feed offset from element center", "status": "candidate"},
+        {"interpretation": "offset relative to another local datum", "status": "candidate"}
+      ],
+      "needs_check": ["Fig.2 / related feed figure datum", "engineering variable mapping"],
+      "current_conclusion": "Engineering use of a numeric candidate does not confirm paper correctness. correction_verified stays false; no variable updates in W03.",
+      "correction_verified": false,
+      "geometry_equivalence_verified": false
+    }
+  ]
+}

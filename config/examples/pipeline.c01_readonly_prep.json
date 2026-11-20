@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "owner": "antenna_agent.pipeline_config",
+  "case_id": "C01",
+  "mode": "live",
+  "run_id": "c01_readonly_prep_b7",
+  "design_name": "HFSSDesign8",
+  "setup_name": "Setup1",
+  "port_order": ["1", "2", "3", "4", "5", "6", "7", "8"],
+  "frequencies_ghz": null,
+  "work_copy_rel": "hfss_work/C01/agent-case.aedt",
+  "work_copy_sha256": "14b9b978dd22d47e9a982613cbab2b5d92c20fe0e0fa82747473bdd34fedd980",
+  "aedt_version": "2026.1",
+  "expected_aedt_executable": "G:/ANSYS Inc/v261/AnsysEM/ansysedt.exe",
+  "path_alias": {
+    "from": "G:/agent应用/项目",
+    "to": "G:/aa_proj"
+  },
+  "allow_live_analyze": false,
+  "solve_authorized": false,
+  "allow_readonly_precheck": true,
+  "run_modeling_build": false,
+  "run_agent": false,
+  "max_cores": 4,
+  "max_wall_time_minutes": 60,
+  "max_solve_attempts": 1,
+  "notes": [
+    "Owned ASCII work copy registered under hfss_work/C01 via G:/aa_proj junction",
+    "Xf conflict 0.7/1.55 mm retained; project value 1.55mm — do not auto-edit",
+    "d2 geometry equivalence unverified — do not auto-edit",
+    "Analyze remains gated; this config is readonly inventory/mapping prep only",
+    "Live PyAEDT readonly still needs HFSS-capable interpreter (not core/.venv-agent)"
+  ]
+}

@@ -1,0 +1,47 @@
+{
+  "kind": "official_sources_register",
+  "status": "partially_acquired",
+  "checked_at_utc": "2026-11-11T10:20:00+00:00",
+  "entries": [
+    {
+      "title": "PyAEDT Hfss.lumped_port API",
+      "url": "https://aedt.docs.pyansys.com/version/stable/API/_autosummary/ansys.aedt.core.hfss.Hfss.lumped_port.html",
+      "role": "api_reference",
+      "aedt_version": "match local pyaedt",
+      "acquisition": "downloaded",
+      "http_status": 200,
+      "local_rel": "config/examples/knowledge/shared/official/pyaedt_lumped_port.html",
+      "source_id": "official.pyaedt.lumped_port",
+      "note": "Public HTML acquired in W05-R2; see reports/development/W05R2_official_fetch.json for hash"
+    },
+    {
+      "title": "HFSS 2026.1 Getting Started (Ansys Help public page)",
+      "url": "https://ansyshelp.ansys.com/public/Views/Secured/Electronics/v261/en/Subsystems/HFSS/Content/GettingStarted/HFSSGettingStartedGuides.htm",
+      "role": "solver_manual",
+      "aedt_version": "2026.1",
+      "acquisition": "downloaded_public_html",
+      "http_status": 200,
+      "local_rel": "config/examples/knowledge/shared/official/ansys_hfss_getting_started.html",
+      "source_id": "official.hfss.getting_started",
+      "note": "Public Getting Started page retrieved without login bypass; deeper secured manuals may still require account"
+    },
+    {
+      "title": "PyAEDT HFSS dipole example",
+      "url": "https://examples.aedt.docs.pyansys.com/version/dev/examples/high_frequency/antenna/dipole.html",
+      "role": "modeling_example",
+      "acquisition": "downloaded_excerpt",
+      "http_status": 200,
+      "local_rel": "config/examples/knowledge/shared/official/pyaedt_dipole_example_excerpt.html",
+      "full_fetch_rel": "reports/development/w05r2_official_fetch/pyaedt_dipole_example.html",
+      "source_id": "official.pyaedt.dipole_example",
+      "note": "Full HTML saved under reports fetch dir; package carries a verifiable excerpt"
+    },
+    {
+      "title": "Elliott Antenna Theory textbook",
+      "role": "theory",
+      "acquisition": "pending",
+      "reason": "No lawful full-text copy in workspace; bibliography only (textbook.elliott.pending)"
+    }
+  ],
+  "note": "Synthetic samples remain separately labeled. Do not treat synthetic HFSS ports md as official Ansys Help."
+}

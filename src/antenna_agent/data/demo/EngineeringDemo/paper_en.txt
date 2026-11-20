@@ -1,0 +1,12 @@
+EngineeringDemo synthetic paper (offline demo only — not a real publication).
+
+Section 1. Dipole geometry
+The center-fed straight dipole uses arm_length = 30 mm as the explicit engineering value.
+The feed gap is feed_gap = 1.0 mm between the two arms.
+Fig. 1 Geometry of the demo dipole; image dimensions are not machine-parsed.
+
+---PAGE---
+Section 2. Feed and frequency
+Port name CustomPort is not used in this demo text; lumped port impedance target is 50 ohm.
+Operating band examples include 8 GHz, 10 GHz and 12 GHz for scripted solve rehearsal.
+Symbol d1 = 0.35 mm appears only to exercise evidence extraction (not C01 array geometry).

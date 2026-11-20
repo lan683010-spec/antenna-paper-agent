@@ -1,0 +1,1467 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>天线论文复现 Agent · 极简控制台</title>
+  <style>
+    :root {
+      --bg: #0d1219;
+      --surface: #151c26;
+      --surface-2: #1c2533;
+      --surface-3: #232f40;
+      --border: #2a3648;
+      --text: #e7eef8;
+      --muted: #93a4ba;
+      --accent: #3b82f6;
+      --accent-soft: rgba(59, 130, 246, 0.16);
+      --green: #22c55e;
+      --green-soft: rgba(34, 197, 94, 0.15);
+      --amber: #f59e0b;
+      --amber-soft: rgba(245, 158, 11, 0.16);
+      --red: #ef4444;
+      --red-soft: rgba(239, 68, 68, 0.15);
+      --radius: 12px;
+      --shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+      min-height: 100vh;
+    }
+    a { color: #7db4ff; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+
+    /* Top bar */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 11px 22px;
+      background: rgba(13, 18, 25, 0.94);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand-logo {
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+      background: linear-gradient(135deg, #2563eb, #06b6d4);
+      display: grid;
+      place-items: center;
+      font-weight: 700;
+      font-size: 15px;
+      color: #fff;
+      box-shadow: 0 2px 10px rgba(37, 99, 235, 0.4);
+    }
+    .brand h1 { margin: 0; font-size: 16px; font-weight: 600; }
+    .version-tag {
+      font-size: 12px;
+      color: var(--muted);
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      padding: 2px 8px;
+      border-radius: 999px;
+    }
+    .topbar-right {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+    .cost-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      padding: 5px 11px;
+      border-radius: 999px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: #cbd5e1;
+      cursor: pointer;
+    }
+    .cost-pill strong { color: #86efac; }
+
+    /* HFSS quick switch */
+    .hfss-quick-switch {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 4px 6px 4px 12px;
+    }
+    .hfss-quick-label { font-size: 12px; color: var(--muted); white-space: nowrap; }
+    .seg-group {
+      display: inline-flex;
+      background: var(--bg);
+      border-radius: 999px;
+      padding: 2px;
+      border: 1px solid var(--border);
+    }
+    .seg-btn {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      padding: 5px 11px;
+      font-size: 12px;
+      font-weight: 600;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: all 0.16s ease;
+      white-space: nowrap;
+    }
+    .seg-btn:hover { color: var(--text); }
+    .seg-btn.active-headless {
+      background: var(--surface-2);
+      color: #93c5fd;
+      box-shadow: inset 0 0 0 1px rgba(59, 130, 246, 0.45);
+    }
+    .seg-btn.active-graphical {
+      background: var(--amber-soft);
+      color: #fcd34d;
+      box-shadow: inset 0 0 0 1px rgba(245, 158, 11, 0.6);
+    }
+
+    /* Container & Tabs */
+    .container {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 18px 22px 44px;
+    }
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 10px;
+    }
+    .tab-btn {
+      background: transparent;
+      border: 1px solid transparent;
+      color: var(--muted);
+      padding: 8px 16px;
+      border-radius: 9px;
+      cursor: pointer;
+      font-size: 14px;
+      font-weight: 500;
+      transition: all 0.15s ease;
+    }
+    .tab-btn:hover { color: var(--text); background: var(--surface); }
+    .tab-btn.active {
+      background: var(--accent-soft);
+      color: #93c5fd;
+      border-color: rgba(59, 130, 246, 0.4);
+    }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+
+    /* Cards & Grid */
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 16px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 14px; }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px;
+      box-shadow: var(--shadow);
+      margin-bottom: 16px;
+    }
+    .card h2 {
+      margin: 0 0 6px;
+      font-size: 15px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .card-desc { margin: 0 0 12px; font-size: 13px; color: var(--muted); }
+
+    /* Mode Choice Cards */
+    .mode-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; margin-top: 8px; }
+    .mode-card {
+      border: 1.5px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+      background: var(--surface-2);
+      cursor: pointer;
+      transition: all 0.16s ease;
+    }
+    .mode-card:hover { border-color: #4b6182; }
+    .mode-card.selected-headless { border-color: var(--accent); background: rgba(59, 130, 246, 0.11); }
+    .mode-card.selected-graphical { border-color: var(--amber); background: rgba(245, 158, 11, 0.11); }
+    .mode-card-title { font-size: 14px; font-weight: 600; margin-bottom: 4px; display: flex; align-items: center; justify-content: space-between; }
+    .mode-card-sub { font-size: 12px; color: var(--muted); margin: 0; }
+
+    /* Forms */
+    label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 5px; font-weight: 500; }
+    input[type="text"], input[type="password"], input[type="number"], select, textarea {
+      width: 100%;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 9px 11px;
+      font-size: 13px;
+      font-family: inherit;
+      outline: none;
+      transition: border-color 0.15s;
+    }
+    input:focus, select:focus, textarea:focus { border-color: var(--accent); }
+    .field { margin-bottom: 12px; }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .row > .grow { flex: 1 1 180px; }
+    .input-group { display: flex; gap: 8px; align-items: stretch; }
+    .input-group input { flex: 1; }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 8px 14px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      white-space: nowrap;
+    }
+    .btn:hover { background: var(--surface-3); }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .btn-primary:hover { background: #2563eb; }
+    .btn-amber { background: var(--amber-soft); border-color: rgba(245, 158, 11, 0.5); color: #fcd34d; }
+    .btn-amber:hover { background: rgba(245, 158, 11, 0.25); }
+    .btn-sm { padding: 5px 10px; font-size: 12px; }
+
+    /* Badges & Banners */
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 12px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-weight: 600;
+    }
+    .badge-ok { background: var(--green-soft); color: #86efac; }
+    .badge-warn { background: var(--amber-soft); color: #fcd34d; }
+    .badge-err { background: var(--red-soft); color: #fca5a5; }
+    .badge-info { background: var(--accent-soft); color: #93c5fd; }
+
+    .banner {
+      padding: 10px 14px;
+      border-radius: 9px;
+      font-size: 13px;
+      margin-bottom: 14px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+    }
+    .banner-graphical { border-color: rgba(245, 158, 11, 0.5); background: rgba(245, 158, 11, 0.1); color: #fde68a; }
+    .banner-headless { border-color: rgba(59, 130, 246, 0.4); background: rgba(59, 130, 246, 0.1); color: #bfdbfe; }
+
+    details.advanced-box {
+      margin-top: 10px;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 10px 12px;
+      background: rgba(13, 18, 25, 0.55);
+    }
+    details.advanced-box summary {
+      cursor: pointer;
+      font-size: 12px;
+      color: var(--muted);
+      font-weight: 600;
+      user-select: none;
+    }
+
+    /* REAL AGENT CHAT LAYOUT */
+    .chat-shell {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-direction: column;
+      height: calc(100vh - 175px);
+      min-height: 540px;
+      overflow: hidden;
+    }
+    .chat-header {
+      padding: 12px 16px;
+      background: var(--surface-2);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .chat-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .chat-controls select, .chat-controls input {
+      width: auto;
+      padding: 5px 9px;
+      font-size: 12px;
+    }
+    .ctx-meter {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+      padding: 8px 16px;
+      background: rgba(13, 18, 25, 0.72);
+      border-bottom: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .ctx-bar-wrap {
+      flex: 1 1 180px;
+      max-width: 280px;
+      height: 8px;
+      border-radius: 999px;
+      background: #1e293b;
+      overflow: hidden;
+      border: 1px solid var(--border);
+    }
+    .ctx-bar-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--green);
+      transition: width 0.25s ease, background 0.25s ease;
+    }
+    .chat-messages {
+      flex: 1;
+      overflow-y: auto;
+      padding: 18px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .msg-row { display: flex; flex-direction: column; max-width: 86%; }
+    .msg-row.user { align-self: flex-end; align-items: flex-end; }
+    .msg-row.agent { align-self: flex-start; align-items: flex-start; width: 100%; max-width: 92%; }
+    .msg-bubble {
+      padding: 12px 15px;
+      border-radius: 14px;
+      font-size: 14px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .msg-row.user .msg-bubble {
+      background: linear-gradient(135deg, #2563eb, #1d4ed8);
+      color: #fff;
+      border-bottom-right-radius: 4px;
+    }
+    .msg-row.agent .msg-bubble {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-bottom-left-radius: 4px;
+      width: 100%;
+    }
+    .msg-meta {
+      margin-top: 5px;
+      font-size: 11px;
+      color: var(--muted);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    .trace-box {
+      margin-bottom: 10px;
+      background: rgba(13, 18, 25, 0.7);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 10px;
+      font-size: 12px;
+    }
+    .trace-box summary {
+      cursor: pointer;
+      color: #93c5fd;
+      font-weight: 500;
+      user-select: none;
+    }
+    .trace-step {
+      margin-top: 5px;
+      padding-left: 8px;
+      border-left: 2px solid #334155;
+      color: var(--muted);
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 11px;
+      word-break: break-all;
+    }
+    .cite-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 10px;
+    }
+    .cite-chip {
+      font-size: 11px;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      background: rgba(59, 130, 246, 0.14);
+      border: 1px solid rgba(59, 130, 246, 0.35);
+      color: #bfdbfe;
+      padding: 3px 8px;
+      border-radius: 6px;
+      word-break: break-all;
+    }
+    .chat-composer {
+      padding: 12px 16px;
+      background: var(--surface-2);
+      border-top: 1px solid var(--border);
+    }
+    .composer-row {
+      display: flex;
+      gap: 10px;
+      align-items: flex-end;
+    }
+    .composer-row textarea {
+      flex: 1;
+      min-height: 46px;
+      max-height: 140px;
+      resize: vertical;
+    }
+    .quick-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 8px;
+    }
+    .chip-btn {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 12px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+    .chip-btn:hover { color: var(--text); border-color: var(--accent); }
+
+    pre.json-view {
+      background: #090d12;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 13px;
+      overflow: auto;
+      max-height: 440px;
+      font-size: 12px;
+      color: #cbd5e1;
+      margin: 0;
+    }
+    .toast {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      z-index: 60;
+      padding: 10px 16px;
+      border-radius: 9px;
+      background: #1e293b;
+      border: 1px solid #475569;
+      color: #f8fafc;
+      font-size: 13px;
+      box-shadow: var(--shadow);
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(10px);
+      transition: all 0.2s ease;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-logo">AA</div>
+      <h1>天线论文复现 Agent</h1>
+      <span id="versionBadge" class="version-tag">loading...</span>
+    </div>
+
+    <div class="topbar-right">
+      <div id="topCostPill" class="cost-pill" title="点击切换到对话页查看明细或重置消费统计" onclick="switchTab('agent')">
+        <span>本会话消费：</span><strong id="topCostVal">¥0.0000</strong>
+      </div>
+      <div class="hfss-quick-switch" title="切换 HFSS 窗口运行方式：监督 AI 建模时选前台显示">
+        <span class="hfss-quick-label">HFSS 窗口：</span>
+        <div class="seg-group" role="group" aria-label="HFSS 窗口模式">
+          <button id="topBtnHeadless" class="seg-btn" type="button" onclick="setHfssWindowMode(true)">后台静默</button>
+          <button id="topBtnGraphical" class="seg-btn" type="button" onclick="setHfssWindowMode(false)">前台监督建模</button>
+        </div>
+      </div>
+      <button class="btn btn-sm" type="button" title="安全关闭后台运行的本地服务进程" onclick="shutdownServerUI()">退出服务</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <nav class="tabs" role="tablist">
+      <button class="tab-btn active" data-tab="agent" onclick="switchTab('agent')">论文问答 (Agent 对话)</button>
+      <button class="tab-btn" data-tab="settings" onclick="switchTab('settings')">运行设置与按需安装</button>
+    </nav>
+
+    <!-- TAB 1: REAL AGENT CHAT -->
+    <section id="tab-agent" class="tab-panel active">
+      <div id="chatDropZone" class="chat-shell">
+        <div class="chat-header">
+          <div class="chat-controls">
+            <input id="paperFileInput" type="file" accept=".pdf,.txt,.md" style="display:none;" onchange="handlePaperFileSelected(event)" />
+            <button id="btnUploadPaper" class="btn btn-primary btn-sm" type="button" onclick="document.getElementById('paperFileInput').click()">📄 上传论文 PDF</button>
+            <span style="font-size:12px;color:var(--muted);">当前论文：</span>
+            <input id="agentCase" list="caseList" type="text" value="C02" style="width:150px;" />
+            <datalist id="caseList"></datalist>
+
+            <span id="agentKeyHint" class="badge badge-warn" style="cursor:pointer;" onclick="switchTab('settings')" title="点击去配置免费或自带 API Key">未配置 API Key（点击配置）</span>
+          </div>
+          <div class="chat-controls">
+            <button class="btn btn-sm" type="button" onclick="switchTab('settings')">设置 / API</button>
+            <button class="btn btn-sm" type="button" onclick="clearChatSession()">+ 新对话</button>
+          </div>
+        </div>
+
+        <!-- Context Window + Cost Live Bar -->
+        <div class="ctx-meter">
+          <span>上下文窗口：</span>
+          <div class="ctx-bar-wrap" title="当前估算上下文占模型输入预算的比例">
+            <div id="ctxBarFill" class="ctx-bar-fill"></div>
+          </div>
+          <span id="ctxText" class="mono">0 / 119,808 tokens (0.0%)</span>
+          <span id="ctxCompactionBadge" class="badge badge-info" style="font-size:11px;">压缩: 0 次</span>
+          <span style="margin-left:auto;">
+            本会话累计：<strong id="chatCostText" style="color:#86efac;">¥0.0000</strong>
+            <span id="chatTokenText" class="mono" style="margin-left:4px;">(0 tokens)</span>
+            <button class="btn btn-sm" style="margin-left:6px;padding:2px 7px;font-size:11px;" type="button" onclick="resetSessionUsage()">清零</button>
+          </span>
+        </div>
+
+        <!-- Scrollable Chat Stream -->
+        <div id="chatMessages" class="chat-messages">
+          <div class="msg-row agent">
+            <div class="msg-bubble">你好！我是<strong>天线论文复现 Agent</strong>。
+
+你可以直接在这里像和真实 AI 助手一样提问，我会自动根据问题复杂度<strong>智能决定思考轮数与工具调用预算</strong>，调用论文检索、天线公式校验与引用核验工具，并把每一步工具调用轨迹、精确 <code>evidence_id</code> 引用、上下文窗口占用和已消费金额实时展示给你。
+
+<strong>快速上手只需两步：</strong>
+1. 点击上方「<strong>📄 上传论文 PDF</strong>」（或直接把 PDF 拖进本对话区），自动完成解析建库；
+2. 点击右上「设置 / API」粘贴免费或付费 API Key 点「✨ 自动识别」，即可开始问答！（不知道去哪领免费强力 API？设置页里点「💡 免费 API 获取指引」即可查看。）</div>
+            <div class="msg-meta"><span>系统提示</span></div>
+          </div>
+        </div>
+
+        <!-- Bottom Chat Composer -->
+        <div class="chat-composer">
+          <div class="quick-chips">
+            <button class="chip-btn" type="button" onclick="sendQuickSample('c02')">示例：用 hybrid 检索 C02 贴片尺寸、S11 与增益</button>
+            <button class="chip-btn" type="button" onclick="sendQuickSample('demo')">示例：查询 EngineeringDemo 工作频率与阻抗</button>
+            <div style="display:inline-flex;align-items:center;gap:6px;margin-left:auto;font-size:11px;color:var(--muted);">
+              <span id="budgetAutoBadge" class="badge badge-info" style="font-size:11px;" title="默认由 Agent 根据问题复杂度自动决定思考轮数与工具调用上限（简单 4/6、标准 6/10、深度验算 10/16），无需手动操心。">预算：自动判断 (Agentic) ⓘ</span>
+              <label style="display:inline-flex;align-items:center;gap:4px;margin:0;cursor:pointer;font-size:11px;color:var(--muted);">
+                <input id="manualBudgetToggle" type="checkbox" onchange="toggleManualBudget()" />
+                手动修改
+              </label>
+              <span id="manualBudgetInputs" style="display:none;align-items:center;gap:5px;">
+                <span title="单次提问最多调用大模型思考的轮数上限（防死循环与控费）">思考上限 ⓘ</span>
+                <input id="agentMaxReq" type="number" min="1" max="20" value="6" style="width:52px;padding:2px 6px;font-size:12px;" />
+                <span title="单次提问最多执行工具调用的总次数上限">工具上限 ⓘ</span>
+                <input id="agentMaxTools" type="number" min="1" max="30" value="10" style="width:52px;padding:2px 6px;font-size:12px;" />
+              </span>
+            </div>
+          </div>
+          <div class="composer-row">
+            <textarea id="agentQuestion" placeholder="输入你的问题（Enter 发送，Shift+Enter 换行）..." onkeydown="handleChatKeydown(event)"></textarea>
+            <button id="btnRunAgent" class="btn btn-primary" style="height:46px;padding:0 20px;" type="button" onclick="runAgentUI()">发送</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: SETTINGS & ON-DEMAND INSTALLER -->
+    <section id="tab-settings" class="tab-panel">
+      <div class="card">
+        <h2>
+          <span>HFSS 窗口运行模式（监督 AI 建模开关）</span>
+          <span id="hfssModeBadge" class="badge badge-info">后台静默</span>
+        </h2>
+        <p class="card-desc">
+          控制调用本机 Ansys HFSS 执行建模与求解提交时，是否弹出可视化窗口。状态轮询与结果导出仍保持静默，避免反复闪窗。
+        </p>
+        <div class="mode-cards">
+          <div id="cardHeadless" class="mode-card" onclick="setHfssWindowMode(true)">
+            <div class="mode-card-title">
+              <span>后台静默运行（默认）</span>
+              <code class="mono">non_graphical=true</code>
+            </div>
+            <p class="mode-card-sub">不弹出 HFSS 桌面窗口，资源占用低，适合批量扫频或无人值守。</p>
+          </div>
+          <div id="cardGraphical" class="mode-card" onclick="setHfssWindowMode(false)">
+            <div class="mode-card-title">
+              <span>前台显示窗口（监督 AI 建模）</span>
+              <code class="mono">non_graphical=false</code>
+            </div>
+            <p class="mode-card-sub">实时弹出 Ansys Electronics Desktop 窗口，亲眼监督 AI 一步步画模型、建端口与边界；完成后自动保存并做重开核验。</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <!-- Workspace Picker Card -->
+        <div class="card">
+          <h2><span>工作区目录（系统文件夹选择）</span></h2>
+          <p class="card-desc">所有论文索引、实验方案、HFSS 工程副本和交付报告均隔离保存在这里。</p>
+          <div class="field">
+            <label for="wsInput">当前工作区路径</label>
+            <div class="input-group">
+              <input id="wsInput" type="text" placeholder="点击右侧按钮在系统文件夹中选择..." />
+              <button class="btn" type="button" onclick="pickWorkspaceFolder()">📁 选择文件夹</button>
+            </div>
+          </div>
+          <div class="row">
+            <button class="btn btn-primary" type="button" onclick="saveWorkspace()">应用工作区</button>
+            <button class="btn" type="button" onclick="refreshState()">刷新环境检测</button>
+          </div>
+        </div>
+
+        <!-- Zero-Hassle Auto-Detect API Key Card -->
+        <div class="card">
+          <h2>
+            <span>大模型 API 一键配置（粘贴 Key 自动识别）</span>
+            <span id="keyStatusBadge" class="badge badge-warn">未配置 Key</span>
+          </h2>
+          <p class="card-desc">
+            只需粘贴 API Key，自动识别服务商并拉取可用模型。<strong>密钥保存在本机用户目录，重启后仍然可用；只有手动清除才会删除。</strong>页面和接口不会回显密钥。
+            <button class="btn btn-sm" type="button" style="margin-left:6px;padding:2px 8px;font-size:11px;" onclick="toggleFreeApiTip()">💡 免费 API 获取指引</button>
+          </p>
+
+          <div id="freeApiTipBox" style="display:none;margin-bottom:12px;background:rgba(59,130,246,0.1);border:1px solid rgba(59,130,246,0.38);border-radius:9px;padding:11px 13px;font-size:12px;color:#dbeafe;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+              <strong>💡 免费且性能强的大模型 API 推荐（均支持粘贴 Key 自动识别）</strong>
+              <button class="btn btn-sm" type="button" style="padding:1px 7px;font-size:11px;" onclick="toggleFreeApiTip()">收起</button>
+            </div>
+            <ul style="margin:0;padding-left:18px;line-height:1.75;">
+              <li><strong>【国内直连·最强新客】阿里云百炼 DashScope</strong>：<a href="https://bailian.console.aliyun.com/" target="_blank" rel="noopener">bailian.console.aliyun.com</a> — 新客送千万级免费 Token（含通义千问 Qwen 全系 + DeepSeek 满血版）。</li>
+              <li><strong>【国内直连·永久免费】智谱 BigModel</strong>：<a href="https://open.bigmodel.cn/" target="_blank" rel="noopener">open.bigmodel.cn</a> — <code>GLM-4-Flash / GLM-4.7-Flash</code> 永久免费 + 新用户 2000 万 Token。</li>
+              <li><strong>【国内直连·开源聚合】硅基流动 SiliconFlow</strong>：<a href="https://cloud.siliconflow.cn/" target="_blank" rel="noopener">cloud.siliconflow.cn</a> — 注册送体验金 + 多款 Qwen / GLM 开源模型免费。</li>
+              <li><strong>【性能超强·免费开发】NVIDIA NIM</strong>：<a href="https://build.nvidia.com/" target="_blank" rel="noopener">build.nvidia.com</a> — 免费开发者额度（无需信用卡，约 40 次/分钟），可调 DeepSeek / Qwen / Llama 旗舰模型（<code>nvapi-...</code> 自动识别）。</li>
+              <li><strong>【超长上下文·海外】Google AI Studio (Gemini Flash)</strong>：<a href="https://aistudio.google.com/" target="_blank" rel="noopener">aistudio.google.com</a> — 免费 1M+ 超长上下文（<code>AIza...</code> 自动识别）；另有 <strong>Groq</strong>（极速免费，<code>gsk_...</code>）与 <strong>OpenRouter</strong>（免费层，<code>sk-or-v1-...</code>）。</li>
+            </ul>
+            <div style="margin-top:6px;color:#93c5fd;">提示：建议在各平台后台关闭自动扣费或仅用免费模型，防止额度耗尽后产生意外账单。</div>
+          </div>
+
+          <div class="field">
+            <label for="apiKeyAutoInput">粘贴你的 API Key（可留「自动识别平台」或直接选平台）</label>
+            <div class="input-group">
+              <select id="apiProviderHint" style="width:165px;flex:0 0 165px;" title="默认自动识别；若你的 Key 格式特殊，也可直接在此指定平台">
+                <option value="auto">自动识别平台</option>
+                <option value="gemini">Google Gemini</option>
+                <option value="dashscope">阿里云百炼</option>
+                <option value="zhipu">智谱 BigModel</option>
+                <option value="modelscope">魔搭 ModelScope</option>
+                <option value="siliconflow">硅基流动</option>
+                <option value="nvidia">NVIDIA NIM</option>
+                <option value="deepseek">DeepSeek 官方</option>
+                <option value="openrouter">OpenRouter</option>
+                <option value="groq">Groq</option>
+                <option value="openai">OpenAI</option>
+              </select>
+              <input id="apiKeyAutoInput" type="password" placeholder="粘贴 API Key 后点击「自动识别」" onkeydown="if(event.key==='Enter'){detectApiKeyAuto();}" />
+              <button id="btnAutoDetect" class="btn btn-primary" type="button" onclick="detectApiKeyAuto()">✨ 自动识别</button>
+            </div>
+          </div>
+
+          <div id="detectBanner" class="banner banner-headless" style="display:none;margin-bottom:10px;"></div>
+
+          <div class="row">
+            <div class="field grow">
+              <label for="llmModelSelect">当前选用模型（自动识别后可直接下拉切换）</label>
+              <select id="llmModelSelect" onchange="onModelSelectChanged()"></select>
+            </div>
+            <div class="field" style="align-self:flex-end;">
+              <button class="btn" type="button" onclick="clearMemoryKey()">清除已保存的 Key</button>
+            </div>
+          </div>
+          <div id="pricingHint" style="font-size:12px;color:var(--muted);margin-top:-4px;margin-bottom:6px;"></div>
+
+          <details class="advanced-box">
+            <summary>高级配置（自定义 Base URL / 环境变量 / 手动预设，一般无需展开）</summary>
+            <div id="presetBar" class="row" style="margin:10px 0;"></div>
+            <div class="row">
+              <div class="field grow">
+                <label for="llmProvider">Provider</label>
+                <select id="llmProvider">
+                  <option value="openai_compatible">openai_compatible（第三方/免费/本地）</option>
+                  <option value="deepseek">deepseek（官方原生）</option>
+                </select>
+              </div>
+              <div class="field grow">
+                <label for="llmModel">手动模型名</label>
+                <input id="llmModel" type="text" />
+              </div>
+            </div>
+            <div class="field">
+              <label for="llmBaseUrl">API Base URL（不带 /chat/completions）</label>
+              <input id="llmBaseUrl" type="text" />
+            </div>
+            <div class="field">
+              <label for="llmKeyEnv">环境变量名 (api_key_env)</label>
+              <input id="llmKeyEnv" type="text" />
+            </div>
+            <button class="btn btn-sm btn-primary" type="button" onclick="saveLlmSettingsManual()">保存手动高级配置</button>
+          </details>
+        </div>
+      </div>
+
+      <!-- Optional Plugins + Folder Picker Consent Dialog -->
+      <div class="card">
+        <h2><span>可选扩展组件管理（先检测、经你同意后才下载，可自选安装目录）</span></h2>
+        <p class="card-desc">极简版核心开箱即用；以下大体积组件仅在你点击同意后才下载到指定隔离目录，<strong>绝不修改全局 Python</strong>。</p>
+        <div id="pluginGrid" class="grid-3"></div>
+
+        <div id="pluginConsentBox" style="display:none;margin-top:14px;background:var(--surface-2);border:1.5px solid rgba(245,158,11,0.55);border-radius:10px;padding:14px;">
+          <div style="font-weight:600;font-size:14px;color:#fcd34d;margin-bottom:8px;" id="consentTitle">确认按需安装组件</div>
+          <div id="consentBody" style="font-size:13px;color:var(--text);margin-bottom:10px;"></div>
+          <div class="field">
+            <label for="consentTargetInput">安装 / 下载目标文件夹（可点击右侧浏览自由选择其他盘符）</label>
+            <div class="input-group">
+              <input id="consentTargetInput" type="text" class="mono" />
+              <button class="btn" type="button" onclick="pickPluginTargetFolder()">📁 选择安装目录</button>
+            </div>
+          </div>
+          <label style="display:inline-flex;align-items:center;gap:6px;margin-bottom:10px;cursor:pointer;color:var(--text);">
+            <input id="useChinaMirror" type="checkbox" checked />
+            使用国内镜像加速（清华 PyPI + hf-mirror.com）
+          </label>
+          <div class="row">
+            <button id="btnConfirmInstall" class="btn btn-primary" type="button" onclick="confirmPluginInstall()">同意并开始安装</button>
+            <button class="btn" type="button" onclick="cancelPluginConsent()">取消</button>
+          </div>
+        </div>
+
+        <div id="pluginLogWrap" style="display:none;margin-top:14px;">
+          <div style="font-size:12px;color:var(--muted);margin-bottom:6px;display:flex;justify-content:space-between;">
+            <span id="pluginLogTitle">安装日志</span>
+            <span id="pluginLogStatus"></span>
+          </div>
+          <pre id="pluginLogView" class="json-view" style="max-height:220px;"></pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    let currentState = null;
+    let lastJson = null;
+    let pendingPluginKey = null;
+    let pluginPollTimer = null;
+
+    function escapeHtml(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => el.classList.remove("show"), 2800);
+    }
+
+    function setLastJson(obj) {
+      lastJson = obj;
+    }
+
+    function switchTab(name) {
+      document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
+      document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === "tab-" + name));
+    }
+
+    async function apiFetch(url, options = {}) {
+      const resp = await fetch(url, {
+        headers: { "Content-Type": "application/json" },
+        ...options,
+      });
+      const text = await resp.text();
+      let payload;
+      try { payload = JSON.parse(text); } catch { payload = { raw: text }; }
+      if (!resp.ok) {
+        throw new Error(payload.detail || payload.error || ("HTTP " + resp.status));
+      }
+      return payload;
+    }
+
+    function formatCny(val, hasUnknown) {
+      const n = Number(val || 0);
+      const base = "¥" + n.toFixed(4);
+      return hasUnknown ? base + "+ (含未知单价模型)" : base;
+    }
+
+    function renderSessionUsage(usage) {
+      const u = usage || { estimated_cost_cny: 0, total_tokens: 0, has_unknown_pricing: false };
+      const text = formatCny(u.estimated_cost_cny, u.has_unknown_pricing);
+      document.getElementById("topCostVal").textContent = text;
+      document.getElementById("chatCostText").textContent = text;
+      document.getElementById("chatTokenText").textContent = `(${Number(u.total_tokens || 0).toLocaleString()} tokens)`;
+    }
+
+    function renderContextMeter(ctx) {
+      if (!ctx) return;
+      const used = Number(ctx.used_tokens || 0);
+      const budget = Number(ctx.input_budget || 119808);
+      const pct = Math.min(100, Math.max(0, Number(ctx.ratio || 0) * 100));
+      const fill = document.getElementById("ctxBarFill");
+      fill.style.width = pct.toFixed(1) + "%";
+      fill.style.background = pct >= 85 ? "var(--red)" : (pct >= 40 ? "var(--amber)" : "var(--green)");
+      document.getElementById("ctxText").textContent =
+        `${used.toLocaleString()} / ${budget.toLocaleString()} tokens (${pct.toFixed(1)}%)`;
+      const comp = Number(ctx.compaction_count || 0);
+      const cBadge = document.getElementById("ctxCompactionBadge");
+      cBadge.textContent = `压缩: ${comp} 次` + (ctx.last_strategy && ctx.last_strategy !== "none" ? ` (${ctx.last_strategy})` : "");
+      cBadge.className = comp > 0 ? "badge badge-warn" : "badge badge-info";
+    }
+
+    function renderHfssMode(nonGraphical) {
+      document.getElementById("topBtnHeadless").classList.toggle("active-headless", nonGraphical);
+      document.getElementById("topBtnGraphical").classList.toggle("active-graphical", !nonGraphical);
+      document.getElementById("cardHeadless").classList.toggle("selected-headless", nonGraphical);
+      document.getElementById("cardGraphical").classList.toggle("selected-graphical", !nonGraphical);
+
+      const badge = document.getElementById("hfssModeBadge");
+      if (nonGraphical) {
+        badge.className = "badge badge-info";
+        badge.textContent = "后台静默 (non_graphical=true)";
+      } else {
+        badge.className = "badge badge-warn";
+        badge.textContent = "前台监督模式 (non_graphical=false)";
+      }
+    }
+
+    function renderPlugins(env, jobs) {
+      const grid = document.getElementById("pluginGrid");
+      const plugins = (env && env.plugins) || {};
+      const jobMap = jobs || (currentState && currentState.plugin_jobs) || {};
+      const items = [
+        ["pyaedt", "HFSS / PyAEDT 隔离环境"],
+        ["embedding_e5", "本地离线 E5 向量模型"],
+        ["docling", "Docling 复杂 PDF 解析环境"],
+      ];
+      let anyRunning = false;
+      grid.innerHTML = items.map(([key, title]) => {
+        const info = plugins[key] || {};
+        const job = jobMap[key];
+        const running = job && job.status === "running";
+        if (running) anyRunning = true;
+        const ok = Boolean(info.installed);
+        let badge = ok ? '<span class="badge badge-ok">已就绪</span>' : '<span class="badge badge-warn">未安装（按需）</span>';
+        if (running) badge = '<span class="badge badge-info">安装中...</span>';
+        const pathLine = info.path
+          ? `<div class="mono" style="font-size:11px;color:#93a4ba;word-break:break-all;margin-top:6px;">当前路径：${escapeHtml(info.path)}</div>`
+          : "";
+        const ansysLine = (info.ansys_executables && info.ansys_executables.length)
+          ? `<div class="mono" style="font-size:11px;color:#86efac;word-break:break-all;margin-top:4px;">已检测到本机 HFSS：${escapeHtml(info.ansys_executables[0])}</div>`
+          : "";
+        const sizeLine = info.estimated_size
+          ? `<div style="font-size:11px;color:var(--muted);margin-top:4px;">预计体积：${escapeHtml(info.estimated_size)}</div>`
+          : "";
+        const actionBtn = ok
+          ? `<div style="margin-top:10px;"><button class="btn btn-sm" type="button" onclick="openPluginConsent('${key}', '${title}')">更换目录 / 补装</button></div>`
+          : `<div style="margin-top:10px;"><button class="btn btn-primary btn-sm" type="button" ${running ? "disabled" : ""} onclick="openPluginConsent('${key}', '${title}')">${running ? "正在下载安装..." : "按需安装 / 下载"}</button></div>`;
+        return `
+          <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:10px;padding:13px;display:flex;flex-direction:column;justify-content:space-between;">
+            <div>
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
+                <strong style="font-size:13px;">${title}</strong>
+                ${badge}
+              </div>
+              <div style="font-size:12px;color:var(--muted);">${escapeHtml(info.note || "")}</div>
+              ${sizeLine}${pathLine}${ansysLine}
+            </div>
+            ${actionBtn}
+          </div>`;
+      }).join("");
+
+      const latestJob = Object.values(jobMap).sort((a, b) => (b.started_at || 0) - (a.started_at || 0))[0];
+      const logWrap = document.getElementById("pluginLogWrap");
+      if (latestJob) {
+        logWrap.style.display = "block";
+        document.getElementById("pluginLogTitle").textContent = `组件安装日志（${latestJob.plugin}）`;
+        document.getElementById("pluginLogStatus").textContent =
+          latestJob.status === "running" ? "正在安装..." : (latestJob.status === "succeeded" ? "安装成功" : "安装失败：" + (latestJob.error || ""));
+        const lv = document.getElementById("pluginLogView");
+        lv.textContent = (latestJob.logs || []).join("\n");
+        lv.scrollTop = lv.scrollHeight;
+      }
+      if (anyRunning && !pluginPollTimer) {
+        pluginPollTimer = setInterval(pollPluginJobs, 1500);
+      } else if (!anyRunning && pluginPollTimer) {
+        clearInterval(pluginPollTimer);
+        pluginPollTimer = null;
+      }
+    }
+
+    function toggleFreeApiTip() {
+      const box = document.getElementById("freeApiTipBox");
+      box.style.display = box.style.display === "none" ? "block" : "none";
+    }
+
+    function toggleManualBudget() {
+      const manual = document.getElementById("manualBudgetToggle").checked;
+      document.getElementById("manualBudgetInputs").style.display = manual ? "inline-flex" : "none";
+      const badge = document.getElementById("budgetAutoBadge");
+      badge.className = manual ? "badge badge-warn" : "badge badge-info";
+      badge.textContent = manual ? "预算：手动覆盖" : "预算：自动判断 (Agentic) ⓘ";
+    }
+
+    function updateAgentHint() {
+      const hint = document.getElementById("agentKeyHint");
+      const s = currentState && currentState.settings;
+      const ok = s && s.api_key_configured;
+      hint.className = ok ? "badge badge-ok" : "badge badge-warn";
+      const keyLabel = s && (s.api_key_source === "saved" || s.api_key_source === "memory")
+        ? "本机已保存"
+        : "环境变量";
+      hint.textContent = ok
+        ? `当前模型：${s.llm_model} (${keyLabel})`
+        : "未配置 API Key（点击去配置）";
+    }
+
+    function applyStateToUI(data) {
+      currentState = data;
+      const s = data.settings;
+      document.getElementById("versionBadge").textContent = "v" + (data.version || "?");
+      document.getElementById("wsInput").value = s.workspace || "";
+      document.getElementById("llmProvider").value = s.llm_provider || "openai_compatible";
+      document.getElementById("llmBaseUrl").value = s.llm_base_url || "";
+      document.getElementById("llmModel").value = s.llm_model || "";
+      document.getElementById("llmKeyEnv").value = s.llm_api_key_env || "";
+
+      // Populate model dropdown
+      const sel = document.getElementById("llmModelSelect");
+      const models = s.llm_available_models || [s.llm_model];
+      sel.innerHTML = models.map((m) => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join("");
+      sel.value = s.llm_model;
+
+      const pricing = s.llm_pricing || {};
+      document.getElementById("pricingHint").textContent =
+        `当前服务商：${s.llm_provider_label || s.llm_provider} ｜ ${pricing.label || ""}`;
+
+      const keyBadge = document.getElementById("keyStatusBadge");
+      if (s.api_key_configured) {
+        keyBadge.className = "badge badge-ok";
+        keyBadge.textContent = (s.api_key_source === "saved" || s.api_key_source === "memory")
+          ? "已就绪（本机已保存）"
+          : "已就绪（环境变量）";
+      } else {
+        keyBadge.className = "badge badge-warn";
+        keyBadge.textContent = "未配置 Key";
+      }
+
+      // Preset bar inside advanced box
+      const bar = document.getElementById("presetBar");
+      bar.innerHTML = Object.entries(s.presets || {}).map(([key, p]) =>
+        `<button class="btn btn-sm" type="button" onclick="applyPreset('${key}')">${escapeHtml(p.label)}</button>`
+      ).join("");
+
+      renderHfssMode(Boolean(s.hfss_non_graphical));
+      renderPlugins(data.environment, data.plugin_jobs);
+      renderSessionUsage(s.session_usage);
+
+      const cases = (data.environment && data.environment.cases) || [];
+      document.getElementById("caseList").innerHTML = cases.map((c) => `<option value="${escapeHtml(c)}"></option>`).join("");
+      const caseInput = document.getElementById("agentCase");
+      if (cases.length && !cases.includes(caseInput.value)) {
+        caseInput.value = (data.environment.indexed_cases && data.environment.indexed_cases[0]) || cases[0];
+      }
+      updateAgentHint();
+    }
+
+    async function refreshState() {
+      try {
+        const data = await apiFetch("/v1/ui/state");
+        applyStateToUI(data);
+      } catch (err) {
+        showToast("加载状态失败：" + err.message);
+      }
+    }
+
+    // Native OS folder pickers
+    async function pickWorkspaceFolder() {
+      try {
+        const res = await apiFetch("/v1/ui/pick-folder", {
+          method: "POST",
+          body: JSON.stringify({
+            title: "请选择天线复现 Agent 的工作区文件夹",
+            initial_dir: document.getElementById("wsInput").value.trim() || null,
+          }),
+        });
+        if (res.cancelled || !res.path) return;
+        document.getElementById("wsInput").value = res.path;
+        await saveWorkspace();
+      } catch (err) {
+        showToast("打开系统文件夹失败：" + err.message);
+      }
+    }
+
+    async function pickPluginTargetFolder() {
+      try {
+        const res = await apiFetch("/v1/ui/pick-folder", {
+          method: "POST",
+          body: JSON.stringify({
+            title: "请选择该组件的独立安装 / 下载目录",
+            initial_dir: document.getElementById("consentTargetInput").value.trim() || null,
+          }),
+        });
+        if (res.cancelled || !res.path) return;
+        document.getElementById("consentTargetInput").value = res.path;
+      } catch (err) {
+        showToast("选择安装目录失败：" + err.message);
+      }
+    }
+
+    async function saveWorkspace() {
+      const ws = document.getElementById("wsInput").value.trim();
+      if (!ws) return showToast("请先选择或输入工作区目录");
+      try {
+        const data = await apiFetch("/v1/ui/settings", {
+          method: "POST",
+          body: JSON.stringify({ workspace: ws }),
+        });
+        applyStateToUI(data);
+        showToast("工作区已切换并重新检测环境");
+      } catch (err) {
+        showToast("切换失败：" + err.message);
+      }
+    }
+
+    // Auto-detect API Key -> provider + models
+    async function detectApiKeyAuto() {
+      const inp = document.getElementById("apiKeyAutoInput");
+      const key = inp.value.trim();
+      if (!key) return showToast("请先粘贴 API Key");
+      const hintSel = document.getElementById("apiProviderHint");
+      const providerHint = hintSel ? hintSel.value : "auto";
+      const btn = document.getElementById("btnAutoDetect");
+      btn.disabled = true;
+      btn.textContent = "自动识别中...";
+      try {
+        const data = await apiFetch("/v1/ui/detect-api", {
+          method: "POST",
+          body: JSON.stringify({ api_key: key, provider_hint: providerHint }),
+        });
+        inp.value = "";
+        applyStateToUI(data);
+        const det = data.detection || {};
+        const banner = document.getElementById("detectBanner");
+        banner.style.display = "block";
+        banner.innerHTML =
+          `<strong>✅ ${escapeHtml(det.provider_label || "识别成功")}</strong> — ${escapeHtml(det.note || "")}` +
+          `<br/><span style="font-size:12px;">已就绪，可直接回到「论文问答」开始对话！</span>`;
+        showToast("自动识别成功：" + (det.provider_label || "") + " / " + (det.model || ""));
+      } catch (err) {
+        showToast("自动识别失败：" + err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "✨ 自动识别";
+      }
+    }
+
+    async function onModelSelectChanged() {
+      const model = document.getElementById("llmModelSelect").value;
+      if (!model) return;
+      try {
+        const data = await apiFetch("/v1/ui/settings", {
+          method: "POST",
+          body: JSON.stringify({ llm_model: model }),
+        });
+        applyStateToUI(data);
+        showToast("已切换模型：" + model);
+      } catch (err) {
+        showToast("切换模型失败：" + err.message);
+      }
+    }
+
+    function applyPreset(key) {
+      const p = currentState && currentState.settings && currentState.settings.presets && currentState.settings.presets[key];
+      if (!p) return;
+      document.getElementById("llmProvider").value = p.provider;
+      document.getElementById("llmBaseUrl").value = p.base_url;
+      document.getElementById("llmModel").value = p.model;
+      document.getElementById("llmKeyEnv").value = p.api_key_env;
+      showToast("已填入手动预设：" + p.label);
+    }
+
+    async function saveLlmSettingsManual() {
+      try {
+        const data = await apiFetch("/v1/ui/settings", {
+          method: "POST",
+          body: JSON.stringify({
+            llm_provider: document.getElementById("llmProvider").value,
+            llm_base_url: document.getElementById("llmBaseUrl").value.trim(),
+            llm_model: document.getElementById("llmModel").value.trim(),
+            llm_api_key_env: document.getElementById("llmKeyEnv").value.trim(),
+          }),
+        });
+        applyStateToUI(data);
+        document.getElementById("detectBanner").style.display = "none";
+        showToast("手动高级配置已保存");
+      } catch (err) {
+        showToast("配置校验失败：" + err.message);
+      }
+    }
+
+    async function clearMemoryKey() {
+      try {
+        const data = await apiFetch("/v1/ui/settings", {
+          method: "POST",
+          body: JSON.stringify({
+            clear_memory_api_key: true,
+            llm_api_key_env: currentState?.settings?.llm_api_key_env,
+          }),
+        });
+        applyStateToUI(data);
+        document.getElementById("detectBanner").style.display = "none";
+        showToast("已清除当前服务商保存在本机的 API Key");
+      } catch (err) {
+        showToast("清除失败：" + err.message);
+      }
+    }
+
+    async function setHfssWindowMode(nonGraphical) {
+      try {
+        const data = await apiFetch("/v1/ui/settings", {
+          method: "POST",
+          body: JSON.stringify({ hfss_non_graphical: Boolean(nonGraphical) }),
+        });
+        applyStateToUI(data);
+        showToast(nonGraphical ? "已切换为：HFSS 后台静默运行" : "已切换为：HFSS 前台窗口监督模式");
+      } catch (err) {
+        showToast("切换失败：" + err.message);
+      }
+    }
+
+    function toggleHfssWindowMode() {
+      const cur = currentState && currentState.settings ? Boolean(currentState.settings.hfss_non_graphical) : true;
+      setHfssWindowMode(!cur);
+    }
+
+    // Opt-in Plugin Installer
+    function openPluginConsent(key, title) {
+      pendingPluginKey = key;
+      const info = (currentState && currentState.environment && currentState.environment.plugins && currentState.environment.plugins[key]) || {};
+      document.getElementById("consentTitle").textContent = "请确认按需安装：" + title;
+      document.getElementById("consentBody").innerHTML =
+        `<div>预计下载体积：<strong>${escapeHtml(info.estimated_size || "视网络而定")}</strong></div>` +
+        `<div style="margin-top:4px;color:var(--muted);">若本机未安装 uv，会自动在工作区 <code>.tools/</code> 下获取独立 uv.exe，全程不修改电脑全局 Python。` +
+        (key === "docling" ? "（注意：Docling 目标路径必须为纯英文目录）" : "") + `</div>`;
+      document.getElementById("consentTargetInput").value = info.target_path || "";
+      document.getElementById("pluginConsentBox").style.display = "block";
+    }
+
+    function cancelPluginConsent() {
+      pendingPluginKey = null;
+      document.getElementById("pluginConsentBox").style.display = "none";
+    }
+
+    async function confirmPluginInstall() {
+      if (!pendingPluginKey) return;
+      const key = pendingPluginKey;
+      const useMirror = document.getElementById("useChinaMirror").checked;
+      const targetDir = document.getElementById("consentTargetInput").value.trim() || null;
+      try {
+        const res = await apiFetch("/v1/ui/plugins/install", {
+          method: "POST",
+          body: JSON.stringify({
+            plugin: key,
+            consent: true,
+            use_china_mirror: useMirror,
+            target_dir: targetDir,
+          }),
+        });
+        document.getElementById("pluginConsentBox").style.display = "none";
+        if (currentState) currentState.plugin_jobs = res.jobs;
+        renderPlugins(currentState && currentState.environment, res.jobs);
+        showToast("已启动按需安装任务：" + key);
+        pendingPluginKey = null;
+      } catch (err) {
+        showToast("无法启动安装：" + err.message);
+      }
+    }
+
+    async function pollPluginJobs() {
+      try {
+        const res = await apiFetch("/v1/ui/plugins/jobs");
+        if (currentState) {
+          currentState.environment = res.environment;
+          currentState.plugin_jobs = res.jobs;
+        }
+        renderPlugins(res.environment, res.jobs);
+      } catch {}
+    }
+
+    // Real Agent Chat Interactions
+    function appendChatMessage(role, htmlContent, metaHtml = "") {
+      const box = document.getElementById("chatMessages");
+      const row = document.createElement("div");
+      row.className = "msg-row " + role;
+      row.innerHTML = `<div class="msg-bubble">${htmlContent}</div>` + (metaHtml ? `<div class="msg-meta">${metaHtml}</div>` : "");
+      box.appendChild(row);
+      box.scrollTop = box.scrollHeight;
+      return row;
+    }
+
+    function clearChatSession() {
+      const box = document.getElementById("chatMessages");
+      box.innerHTML = "";
+      appendChatMessage("agent", "已开启新对话。请输入你的天线论文问题，或点击下方快捷示例。", "<span>新会话</span>");
+      renderContextMeter({ used_tokens: 0, input_budget: 119808, ratio: 0, compaction_count: 0, last_strategy: "none" });
+    }
+
+    async function resetSessionUsage() {
+      try {
+        const res = await apiFetch("/v1/ui/usage/reset", { method: "POST", body: "{}" });
+        renderSessionUsage(res.session_usage);
+        showToast("已清零本会话消费与 Token 统计");
+      } catch (err) {
+        showToast("清零失败：" + err.message);
+      }
+    }
+
+    function handleChatKeydown(ev) {
+      if (ev.key === "Enter" && !ev.shiftKey) {
+        ev.preventDefault();
+        runAgentUI();
+      }
+    }
+
+    function sendQuickSample(kind) {
+      if (kind === "c02") {
+        document.getElementById("agentCase").value = "C02";
+        document.getElementById("agentQuestion").value =
+          "Search the C02 English paper with hybrid search (query='patch 11.6 substrate return loss S11 GHz gain', top_k=5), then answer in Chinese summarizing patch size, frequency band, S11, VSWR, gain, and bandwidth with exact evidence_id citations.";
+      } else {
+        document.getElementById("agentCase").value = "EngineeringDemo";
+        document.getElementById("agentQuestion").value =
+          "What are the dipole antenna operating frequency, port impedance target, and symbol values in EngineeringDemo? Please cite exact evidence_id.";
+      }
+      document.getElementById("agentQuestion").focus();
+    }
+
+    function buildTraceHtml(res) {
+      const actions = res.action_results || {};
+      const entries = Object.entries(actions);
+      const steps = res.trace || [];
+      if (!entries.length && !steps.length) return "";
+      const lines = [];
+      for (const [k, v] of entries) {
+        let name = "tool", argsStr = "";
+        try {
+          const parsed = JSON.parse(k);
+          name = parsed.name || "tool";
+          argsStr = JSON.stringify(parsed.arguments || {});
+        } catch {}
+        const status = v && v.ok === false ? `失败: ${v.error || ""}` : (
+          Array.isArray(v && v.hits) ? `命中 ${v.hits.length} 条片段` : (v && v.citation_ok ? "引用校验通过" : "完成")
+        );
+        lines.push(`<div class="trace-step">🔧 ${escapeHtml(name)}(${escapeHtml(argsStr.slice(0, 140))}) → ${escapeHtml(status)}</div>`);
+      }
+      return `<details class="trace-box"><summary>查看 Agent 工具调用与执行轨迹（${entries.length} 次工具 / ${res.model_requests ?? 0} 次模型请求）</summary>${lines.join("")}</details>`;
+    }
+
+    async function runAgentUI() {
+      const qEl = document.getElementById("agentQuestion");
+      const question = qEl.value.trim();
+      const caseId = document.getElementById("agentCase").value.trim();
+      if (!question) return showToast("请输入问题");
+      if (!caseId) return showToast("请指定 Case ID");
+      if (!(currentState && currentState.settings && currentState.settings.api_key_configured)) {
+        appendChatMessage(
+          "agent",
+          '尚未配置大模型 API Key，请先到设置页粘贴免费或付费 API Key（支持自动识别）。<div style="margin-top:8px;"><button class="btn btn-primary btn-sm" type="button" onclick="switchTab(\'settings\')">前往配置 API Key</button></div>',
+          '<span class="badge badge-warn">需要 API Key</span>'
+        );
+        return;
+      }
+
+      appendChatMessage("user", escapeHtml(question), `<span>Case: ${escapeHtml(caseId)}</span>`);
+      qEl.value = "";
+
+      const thinkingRow = appendChatMessage("agent", "⏳ Agent 正在自动评估复杂度、检索论文并调用工具，请稍候...", "<span>运行中</span>");
+      const btn = document.getElementById("btnRunAgent");
+      btn.disabled = true;
+
+      try {
+        const manual = document.getElementById("manualBudgetToggle").checked;
+        const reqBody = {
+          case_id: caseId,
+          question,
+          mode: "live",
+          budget_mode: manual ? "manual" : "auto",
+        };
+        if (manual) {
+          reqBody.max_model_requests = Number(document.getElementById("agentMaxReq").value || 6);
+          reqBody.max_tool_calls = Number(document.getElementById("agentMaxTools").value || 10);
+        }
+        const res = await apiFetch("/v1/ui/agent-run", {
+          method: "POST",
+          body: JSON.stringify(reqBody),
+        });
+        setLastJson(res);
+        if (res.context_summary) renderContextMeter(res.context_summary);
+        if (res.session_usage) renderSessionUsage(res.session_usage);
+
+        const st = res.status || res.answer_status || "unknown";
+        const badgeCls = st === "finished" ? "badge-ok" : (st === "needs_evidence" ? "badge-warn" : "badge-err");
+        const answerText = res.answer || `（未能给出正式回答：${res.stop_reason || st}。如果是英文论文请优先用英文专业词或切换 hybrid 检索，也可在「接口文档与原始输出」查看完整轨迹。）`;
+        const traceHtml = buildTraceHtml(res);
+
+        const cites = res.citations || [];
+        const citesHtml = cites.length
+          ? `<div class="cite-chips">${cites.map((c) => `<span class="cite-chip">📄 P.${escapeHtml(c.page ?? "?")} · ${escapeHtml(c.evidence_id || c.chunk_id || "")}</span>`).join("")}</div>`
+          : "";
+
+        const cost = res.cost_estimate || {};
+        const costLabel = cost.known
+          ? (cost.is_free ? "本轮费用: ¥0.0000 (免费)" : `本轮估算: ¥${Number(cost.cost_cny || 0).toFixed(4)}`)
+          : `本轮费用: 未知单价`;
+        const tokLabel = `Tokens: ${Number(cost.total_tokens || 0).toLocaleString()}`;
+        const bp = res.budget_plan || {};
+        const budgetLabel = bp.mode === "auto"
+          ? `自动预算: ${bp.max_model_requests}轮/${bp.max_tool_calls}工具`
+          : `手动预算: ${bp.max_model_requests}轮/${bp.max_tool_calls}工具`;
+
+        thinkingRow.innerHTML =
+          `<div class="msg-bubble">${traceHtml}<div>${escapeHtml(answerText)}</div>${citesHtml}</div>` +
+          `<div class="msg-meta"><span class="badge ${badgeCls}">${escapeHtml(st)}</span><span>${escapeHtml(tokLabel)}</span><span>${escapeHtml(costLabel)}</span><span>${escapeHtml(budgetLabel)}</span></div>`;
+        const box = document.getElementById("chatMessages");
+        box.scrollTop = box.scrollHeight;
+      } catch (err) {
+        thinkingRow.innerHTML =
+          `<div class="msg-bubble" style="border-color:rgba(239,68,68,0.5);color:#fca5a5;">执行出错：${escapeHtml(err.message)}</div>` +
+          `<div class="msg-meta"><span class="badge badge-err">error</span></div>`;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    // Upload local PDF / TXT / MD paper & auto-index
+    function fileToBase64(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const dataUrl = String(reader.result || "");
+          const idx = dataUrl.indexOf(",");
+          resolve(idx >= 0 ? dataUrl.slice(idx + 1) : dataUrl);
+        };
+        reader.onerror = () => reject(new Error("读取本地文件失败"));
+        reader.readAsDataURL(file);
+      });
+    }
+
+    async function uploadPaperFile(file) {
+      if (!file) return;
+      const btn = document.getElementById("btnUploadPaper");
+      btn.disabled = true;
+      btn.textContent = "⏳ 正在解析建库...";
+      const statusRow = appendChatMessage(
+        "agent",
+        `⏳ 正在上传并解析论文 <strong>${escapeHtml(file.name)}</strong>（自动切分建库），请稍候...`,
+        "<span>论文导入</span>"
+      );
+      try {
+        const b64 = await fileToBase64(file);
+        const res = await apiFetch("/v1/ui/upload-paper", {
+          method: "POST",
+          body: JSON.stringify({ filename: file.name, content_base64: b64 }),
+        });
+        if (currentState && res.environment) {
+          currentState.environment = res.environment;
+          const cases = res.environment.cases || [];
+          document.getElementById("caseList").innerHTML = cases.map((c) => `<option value="${escapeHtml(c)}"></option>`).join("");
+        }
+        document.getElementById("agentCase").value = res.case_id;
+        const vecText = res.vector_built ? "已完成本地向量+关键词双索引（支持 hybrid 混合检索）" : "已完成关键词索引（如需本地向量混合检索，可在设置页按需安装离线 E5）";
+        statusRow.innerHTML =
+          `<div class="msg-bubble">✅ 论文 <strong>${escapeHtml(res.filename)}</strong> 上传并建库成功！<br/>` +
+          `• 自动分配 Case ID：<code class="mono">${escapeHtml(res.case_id)}</code>（已为你自动切换）<br/>` +
+          `• 解析分块：<strong>${res.chunk_count}</strong> 个结构化文本块 · ${vecText}<br/>` +
+          `现在可以直接在下方输入框向我提问这篇论文的参数、频段、尺寸或 S11 指标！</div>` +
+          `<div class="msg-meta"><span class="badge badge-ok">建库完成</span><span class="mono">${escapeHtml(res.source_rel)}</span></div>`;
+        showToast("论文已上传并完成索引：" + res.case_id);
+      } catch (err) {
+        statusRow.innerHTML =
+          `<div class="msg-bubble" style="border-color:rgba(239,68,68,0.5);color:#fca5a5;">论文上传/解析失败：${escapeHtml(err.message)}</div>` +
+          `<div class="msg-meta"><span class="badge badge-err">导入失败</span></div>`;
+        showToast("上传失败：" + err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "📄 上传论文 PDF";
+        document.getElementById("paperFileInput").value = "";
+      }
+    }
+
+    function handlePaperFileSelected(ev) {
+      const file = ev.target && ev.target.files && ev.target.files[0];
+      if (file) uploadPaperFile(file);
+    }
+
+    (function setupDragDropUpload() {
+      const dz = document.getElementById("chatDropZone");
+      if (!dz) return;
+      dz.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        dz.style.borderColor = "#3b82f6";
+      });
+      dz.addEventListener("dragleave", () => {
+        dz.style.borderColor = "";
+      });
+      dz.addEventListener("drop", (e) => {
+        e.preventDefault();
+        dz.style.borderColor = "";
+        const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (file) uploadPaperFile(file);
+      });
+    })();
+
+    async function shutdownServerUI() {
+      if (!confirm("确定要安全关闭后台服务吗？关闭后需要重新双击桌面 exe 才能再次打开界面。")) return;
+      try {
+        const res = await apiFetch("/v1/ui/shutdown", { method: "POST", body: "{}" });
+        showToast(res.message || "服务已安全退出");
+        setTimeout(() => {
+          document.body.innerHTML =
+            '<div style="display:grid;place-items:center;min-height:100vh;background:#0d1219;color:#e7eef8;font-family:sans-serif;text-align:center;padding:24px;">' +
+            '<div><h2>本地后台服务已安全退出</h2><p style="color:#93a4ba;">现在可以关闭本浏览器标签页；下次使用时重新双击桌面 exe 即可。</p></div></div>';
+        }, 500);
+      } catch (err) {
+        showToast("无法退出：" + err.message);
+      }
+    }
+
+    refreshState();
+  </script>
+</body>
+</html>

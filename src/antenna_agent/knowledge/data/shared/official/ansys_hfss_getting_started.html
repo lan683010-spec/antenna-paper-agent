@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html xmlns:MadCap="http://www.madcapsoftware.com/Schemas/MadCap.xsd" lang="en-us" xml:lang="en-us" data-mc-search-type="Stem" data-mc-help-system-file-name="HFSS.xml" data-mc-path-to-help-system="../../" data-mc-toc-path="HFSS Getting Started Guides" data-mc-conditions="Primary.HFSS" data-mc-target-type="WebHelp2" data-mc-runtime-file-type="Topic" data-mc-preload-images="false" data-mc-in-preview-mode="false" data-mc-medium="non-print">
+    <head>
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <meta charset="utf-8" />
+        <meta http-equiv="Content-Type" content="text/html; charset=utf-8" /><title>HFSS Getting Started Guides</title>
+        <link href="../../Skins/Default/Stylesheets/Slideshow.css" rel="stylesheet" type="text/css" data-mc-generated="True" />
+        <link href="../../Skins/Default/Stylesheets/TextEffects.css" rel="stylesheet" type="text/css" data-mc-generated="True" />
+        <link href="../../Skins/Default/Stylesheets/Topic.css" rel="stylesheet" type="text/css" data-mc-generated="True" />
+        <link href="../../Skins/Default/Stylesheets/Components/Styles.css" rel="stylesheet" type="text/css" data-mc-generated="True" />
+        <link href="../../Skins/Default/Stylesheets/Components/Tablet.css" rel="stylesheet" type="text/css" data-mc-generated="True" />
+        <link href="../../Skins/Default/Stylesheets/Components/Mobile.css" rel="stylesheet" type="text/css" data-mc-generated="True" />
+        <link href="../../Skins/Default/Stylesheets/Components/Print.css" rel="stylesheet" type="text/css" data-mc-generated="True" />
+        <link href="../Resources/Stylesheet/EBU.css" rel="stylesheet" type="text/css" />
+        <script src="../../Resources/Scripts/jquery.min.js" type="text/javascript">
+        </script>
+        <script src="../../Resources/Scripts/purify.min.js" type="text/javascript" defer="defer">
+        </script>
+        <script src="../../Resources/Scripts/require.min.js" type="text/javascript" defer="defer">
+        </script>
+        <script src="../../Resources/Scripts/require.config.js" type="text/javascript" defer="defer">
+        </script>
+        <script src="../../Resources/Scripts/foundation.min.js" type="text/javascript" defer="defer">
+        </script>
+        <script src="../../Resources/Scripts/plugins.min.js" type="text/javascript" defer="defer">
+        </script>
+        <script src="../../Resources/Scripts/MadCapAll.js" type="text/javascript" defer="defer">
+        </script>
+    
+<script>(window.BOOMR_mq=window.BOOMR_mq||[]).push(["addVar",{"rua.upush":"false","rua.cpush":"false","rua.upre":"false","rua.cpre":"false","rua.uprl":"false","rua.cprl":"false","rua.cprf":"false","rua.trans":"","rua.cook":"false","rua.ims":"false","rua.ufprl":"false","rua.cfprl":"false","rua.isuxp":"false","rua.texp":"norulematch","rua.ceh":"false","rua.ueh":"false","rua.ieh.st":"0"}]);</script>
+                                <script>!function(e){var n="https://s.go-mpulse.net/boomerang/";if("False"=="True")e.BOOMR_config=e.BOOMR_config||{},e.BOOMR_config.PageParams=e.BOOMR_config.PageParams||{},e.BOOMR_config.PageParams.pci=!0,n="https://s2.go-mpulse.net/boomerang/";if(window.BOOMR_API_key="SWJYL-98T6H-7NTD3-KDQUB-SZE82",function(){function e(){if(!i){var e=document.createElement("script");e.id="boomr-scr-as",e.src=window.BOOMR.url,e.async=!0,o.parentNode.appendChild(e),i=!0}}function t(e){i=!0;var n,t,a,r,d=document,O=window;if(window.BOOMR.snippetMethod=e?"if":"i",t=function(e,n){var t=d.createElement("script");t.id=n||"boomr-if-as",t.src=window.BOOMR.url,BOOMR_lstart=(new Date).getTime(),e=e||d.body,e.appendChild(t)},!window.addEventListener&&window.attachEvent&&navigator.userAgent.match(/MSIE [67]\./))return window.BOOMR.snippetMethod="s",void t(o.parentNode,"boomr-async");a=document.createElement("IFRAME"),a.src="about:blank",a.title="",a.role="presentation",a.loading="eager",r=(a.frameElement||a).style,r.width=0,r.height=0,r.border=0,r.display="none",o.parentNode.appendChild(a);try{O=a.contentWindow,d=O.document.open()}catch(_){n=document.domain,a.src="javascript:var d=document.open();d.domain='"+n+"';void(0);",O=a.contentWindow,d=O.document.open()}if(n)d._boomrl=function(){this.domain=n,t()},d.write("<bo"+"dy onload='document._boomrl();'>");else if(O._boomrl=function(){t()},O.addEventListener)O.addEventListener("load",O._boomrl,!1);else if(O.attachEvent)O.attachEvent("onload",O._boomrl);d.close()}function a(e){window.BOOMR_onload=e&&e.timeStamp||(new Date).getTime()}if(!window.BOOMR||!window.BOOMR.version&&!window.BOOMR.snippetExecuted){window.BOOMR=window.BOOMR||{},window.BOOMR.snippetStart=(new Date).getTime(),window.BOOMR.snippetExecuted=!0,window.BOOMR.snippetVersion=12,window.BOOMR.url=n+"SWJYL-98T6H-7NTD3-KDQUB-SZE82";var o=document.currentScript||document.getElementsByTagName("script")[0],i=!1,r=document.createElement("link");if(r.relList&&"function"==typeof r.relList.supports&&r.relList.supports("preload")&&"as"in r)window.BOOMR.snippetMethod="p",r.href=window.BOOMR.url,r.rel="preload",r.as="script",r.addEventListener("load",e),r.addEventListener("error",function(){t(!0)}),setTimeout(function(){if(!i)t(!0)},3e3),BOOMR_lstart=(new Date).getTime(),o.parentNode.appendChild(r);else t(!1);if(window.addEventListener)window.addEventListener("load",a,!1);else if(window.attachEvent)window.attachEvent("onload",a)}}(),"".length>0)if(e&&"performance"in e&&e.performance&&"function"==typeof e.performance.setResourceTimingBufferSize)e.performance.setResourceTimingBufferSize();!function(){if(BOOMR=e.BOOMR||{},BOOMR.plugins=BOOMR.plugins||{},!BOOMR.plugins.AK){var n=""=="true"?1:0,t="",a="q3bwlqnn37vnc2xuibeq-f-97836c78e-clientnsv4-s.akamaihd.net",o="false"=="true"?2:1,i={"ak.v":"41","ak.cp":"738343","ak.ai":parseInt("613886",10),"ak.ol":"0","ak.cr":72,"ak.ipv":4,"ak.proto":"http/1.1","ak.rid":"4cf9ce8d","ak.r":47450,"ak.a2":n,"ak.m":"a","ak.n":"essl","ak.cport":5290,"ak.gh":"23.59.21.41","ak.quicv":"","ak.tlsv":"tls1.3","ak.0rtt":"","ak.0rtt.ed":"","ak.csrc":"-","ak.acc":"bbr","ak.t":"1794392137","ak.ak":"hOBiQwZUYzCg5VSAfCLimQ==huqErlLm3XLVmfuyqzxKsJOoRYU2+Eb462otM8FYFQCZsLgBcW873IG7y+C5OhuEDHE26FloJE3hmAOJHyYKYooCwrfVCzz6vR6K/lvgx/kRfuE5mAxnFJtFf0Ttuxr5uJs9ALFHXL0zk9NY+oo8GxQ3RVg+0Qfz6CnD7amKGUQX59L3OIwVPowj1tch9OL0i52bXAWEfhq8fCNwojkXehjMMvliv+7+7mSKHbnD12M3dBnTgBcL+kiZUmLkmGOpVCZDF9+9HbrjU/JW+8Xx0KS70i3jSn4Fm1ij73gfjwV0E6ZpWWehGv6QiPJlCqjOAZjCSU5h/AS+b/a0KR/H8iVhSlocPg0Y3HjtHRseKSdOx4j3pjDFZ/qicAtol1XttRwUf1bkCpVC6BIxiUaeUJ6lt3tx3UcWt15nYPTfjs4=","ak.pv":"59","ak.dpoabenc":"","ak.tf":o};if(""!==t)i["ak.ruds"]=t;var r={i:!1,av:function(n){var t="http.initiator";if(n&&(!n[t]||"spa_hard"===n[t]))i["ak.feo"]=void 0!==e.aFeoApplied?1:0,BOOMR.addVar(i)},rv:function(){var e=["ak.cport","ak.cr","ak.csrc","ak.gh","ak.ipv","ak.m","ak.n","ak.ol","ak.proto","ak.quicv","ak.tlsv","ak.0rtt","ak.0rtt.ed","ak.r","ak.acc","ak.t","ak.tf"];BOOMR.removeVar(e)}};BOOMR.plugins.AK={akVars:i,akDNSPreFetchDomain:a,init:function(){if(!r.i){var e=BOOMR.subscribe;e("before_beacon",r.av,null,null),e("onbeacon",r.rv,null,null),r.i=!0}return this},is_complete:function(){return!0}}}}()}(window);</script></head>
+    <body>
+        <p class="MCWebHelpFramesetLink MCWebHelpFramesetLinkTop"><a href="../../HFSS.htm#GettingStarted/HFSSGettingStartedGuides.htm">Open topic with navigation</a>
+        </p>
+        <div class="nocontent">
+            <div class="MCBreadcrumbsBox_0 breadcrumbs" role="navigation" aria-label="Breadcrumbs" data-mc-breadcrumbs-divider=" &gt; " data-mc-breadcrumbs-count="3" data-mc-toc="True"><span class="MCBreadcrumbsPrefix">You are here: </span>
+            </div>
+        </div>
+        <table border="0" cellspacing="0" cellpadding="0" width="100%" class="OnlineHeader" data-mc-conditions="Primary.HTMLOnly">
+            <tr>
+                <td width="30" style="vertical-align: bottom;text-align: right;background-color: #FFFFFF;color: #3d7c2d;">
+                    <img src="../Resources/Images/online_header.jpg" class="inline" />
+                </td>
+                <td style="font-size: 18pt;font-weight: bold;font-family: Arial;text-align: left;color: #b8b8b8;">&#160;&#160;&#160;&#160;&#160;<span style="color: #000000;" class="mc-variable Primary.BookTitle variable">HFSS™ Help</span></td>
+            </tr>
+        </table>
+        <hr />
+        <div role="main" id="mc-main-content"><a name="aanchor1927"></a>
+            <MadCap:concept term="HFSS_Concept" data-mc-conditions="Primary.HFSS" />
+            <h3>HFSS Getting Started Guides</h3>
+            <p style="font-size: 12pt;font-weight: bold;">General Guidance</p>
+            <p>In addition to the <i>Getting Started with HFSS</i> guides listed further down in this topic, the following general HFSS documentation is available:</p>
+            <ul>
+                <li data-mc-conditions="Primary.HTMLOnly"> <a href="../../Subsystems/HFSS Scripting/Content/IntroductiontoScripting.htm">HFSS Scripting Guide</a>&#160;</li>
+                <li data-mc-conditions="Primary.HTMLOnly"> <a href="../../Subsystems/An Introduction to HFSS/Content/FundamentalsofHFSS.htm">An Introduction to HFSS</a>&#160;</li>
+                <li data-mc-conditions="Primary.HTMLOnly"> <a href="../../Subsystems/HPC_Admin/Content/Introduction.htm">HPC Administrator's Guide</a>&#160;</li>
+                <li data-mc-conditions="Primary.HTMLOnly"> <a href="../../Subsystems/An Introduction to Multi-Frequency Adaptive Meshing in HFSS/Content/MultiFrequencyAdaptiveMeshing.htm">An Introduction to Multi-Frequency Adaptive Meshing in HFSS</a>&#160;</li>
+            </ul>
+            <p style="font-weight:bold; font-size:12pt; margin-top:1.6em">Getting Started with HFSS</p>
+            <p>The following guides are tutorials covering various types of HFSS designs. These <i>Getting Started</i> guides typically walk you through the steps to build the geometry, set up the solution, run the analysis, and evaluate the results (by generating plots, overlays, and animations):</p>
+            <ul>
+                <li data-mc-conditions="Primary.HTMLOnly"> <a href="../../Subsystems/HFSS 20 GHz Waveguide Combiner/Content/Introduction.htm">20 GHz Waveguide Combiner</a>&#160;</li>
+                <p>This <i>Getting Started Guide</i> describes how to set up and solve a two-way, low-loss waveguide combiner.</p>
+                <p> <img src="../Resources/Images/20GHzWaveguideCombiner.png" />&#160;</p>
+                <li style="margin-top:1.6em;" data-mc-conditions="Primary.HTMLOnly"> <a href="../../Subsystems/HFSS A Ball Grid Array IC Package/Content/Introduction.htm">Ball Grid Array IC Package</a>&#160;</li>
+                <p>This <i>Getting Started Guide</i> is written for HFSS Transient beginners as well as experienced users who are using HFSS for the first time. This manual guides you through the setup, solution, and analysis of a transient simulation.</p>
+                <p> <img src="../Resources/Images/BallGridArray.png" />&#160;</p>
+                <li style="margin-top:1.6em;" data-mc-conditions="Primary.HTMLOnly"> <a href="../../Subsystems/HFSS Bandpass Filter/Content/Introduction.htm">Bandpass Filter</a>&#160;</li>
+                <p>This <i>Getting Started Guide</i> assumes some familiarity with HFSS. It guides you through the process of creating a bandpass filter. It includes the use of Duplicate Around Axis commands.</p>
+                <p> <img src="../Resources/Images/gs_bandpassfilter.png" />&#160;</p>
+                <p>This design has a frequency sweep. If you want to distribute the solutions of the frequencies for efficient simulation, you can use High Performance Computing (HPC). The HPC options are discussed in this guide. For more information about how to set up HPC, see the <b>Add HPC Analysis Setup</b> section in the <b>Getting Started Guide for Bandpass Filter</b>. You can access the design from the Examples folder, which also contains a short description on the HPC setup in the associated PDF.</p>
+                <li style="margin-top:1.6em;" data-mc-conditions="Primary.HTMLOnly"> <a href="../../Subsystems/HFSS Bow Tie Antenna/Content/Overview.htm">Bow Tie Antenna</a>&#160;</li>
+                <p>This Getting Started Guide contains three separate tutorials that show you how to create a coplanar, waveguide-fed, bow tie antenna in Ansys HFSS. There are multiple ways to create and solve designs in HFSS. A bow tie antenna is a simple design that can be created using any of the following methods:</p>
+                <ul style="list-style-type:circle;">
+                    <li> <b>Parametric Method:</b> Makes use of advanced 3D Modeler commands</li>
+                    <li> <b>Linear Method:</b> The traditional approach of creating the antenna in a "linear" fashion</li>
+                    <li> <b>Antenna Design Toolkit:</b> Automatically generates the antenna in a ready-to-solve state</li>
+                </ul>
+                <p> <img src="../Resources/Images/BowTieAntenna.png" />&#160;</p>
+                <p>The first tutorial covers the parametric method, the second one covers the "linear" method, and the third one covers the automatic method of creating the antenna. You will create 2D plots of the radiation pattern and create a 3D gain plot (far field pattern). You will also overlay the 3D gain plot and the 2D radiation pattern plots on the model geometry.</p>
+                <li style="margin-top:1.6em;" data-mc-conditions="Primary.HTMLOnly"> <a href="../../Subsystems/Cable Modeling Solutions/Content/Introduction.htm">Cable Modeling</a>&#160;</li>
+                <p>This <i>Getting Started Guide</i> covers the cable modeling workflow. You can now complete the entire cable modeling workflow within a single HFSS design. Cables are defined as 3D components. Required 2D Extractor and Circuit simulations are set up and run automatically in the background as part of the HFSS solution process. No manual setup, linking, or transfer of data is required on the analyst's part.</p>
+                <p> <img src="../Resources/Images/CableModeling.png" />&#160;</p>
+                <li style="margin-top:1.6em;" data-mc-conditions="Primary.HTMLOnly"> <a href="../../Subsystems/HFSS Coax Connector/Content/Introduction.htm">Coax Connector</a>&#160;</li>
+                <p>This <i>Getting Started Guide</i> assumes some familiarity with HFSS. It guides you through the process of creating a coax connector. This includes the use of relative coordinate systems as an aid to building the model. It also uses Boolean and sweep operations.</p>
+                <p> <img src="../Resources/Images/gs_acoaxconnector.png" />&#160;</p>
+                <li style="margin-top:1.6em;" data-mc-conditions="Primary.HTMLOnly"> <a href="../../Subsystems/HFSS Coax Tee/Content/Introduction.htm">Coax Tee</a>&#160;</li>
+                <p>This <i>Getting Started Guide</i> is suitable for beginners and advanced users. It includes instructions to create and solve a Coax Tee and evaluate the results of the simulation (including creating an S-parameters vs. Frequency plot and an E-Field overlay). The E-Field is overlaid on the Coax Dielectric, which is modeled as a vacuum region surrounding the Coax Center Pin.</p>
+                <p> <img src="../Resources/Images/gs_coaxtee.png" />&#160;</p>
+                <li style="margin-top:1.6em;" data-mc-conditions="Primary.HTMLOnly"> <a href="../../Subsystems/HFSS A Dielectric Resonator Antenna/Content/Introduction.htm">Dielectric Resonator Antenna</a>&#160;</li>
+                <p>This <i>Getting Started Guide</i> is written for Ansys Electronics Desktop beginners as well as experienced users who are using HFSS for the first time. This guide leads you step-by-step through creating, solving, and analyzing the results of a dielectric resonator antenna.</p>
+                <p> <img src="../Resources/Images/DielectricResonatorAntenna.png" />&#160;</p>
+                <li style="margin-top:1.6em;" data-mc-conditions="Primary.HTMLOnly"> <a href="../../Subsystems/HFSS Floquet Ports/Content/Introduction.htm">Floquet Ports</a>&#160;</li>
+                <p>This <i>Getting Started Guide</i> is intended as supplementary material to HFSS users. We assume you have some experience designing projects using HFSS. The document includes instructions to create, solve, and analyze results of models that are excited with Floquet ports.</p>
+                <p>By following the steps in this guide, you will learn how to set up Floquet ports in Ansys Electronics Desktop.</p>
+                <p> <img src="../Resources/Images/FloquetPort.png" />&#160;</p>
+                <li style="margin-top:1.6em;" data-mc-conditions="Primary.HTMLOnly"> <a href="../../Subsystems/HFSS Keyboard Accelerators/Content/Introduction.htm">Keyboard Shortcuts</a>&#160;</li>
+                <p>For those who prefer communicating instructions using a keyboard more often than a mouse, this <i>Getting Started</i> guide presents two different techniques for working with Ansys Electronics Desktop:</p>
+                <ul style="list-style-type:circle;">
+                    <li>Shortcut keys (either predefined or user-defined)</li>
+                    <li>Keystroke sequences for menu bar navigation to trigger desired actions</li>
+                </ul>
+                <p> <img src="../Resources/Images/Keyboard.png" />&#160;</p>
+                <p>This guide shows you how to create, simulate, and analyze a probe fed, slot coupled patch antenna using the HFSS design environment, with an emphasis on using keyboard shortcuts to complete the work.</p>
+                <li style="margin-top:1.6em;" data-mc-conditions="Primary.HTMLOnly"> <a href="../../Subsystems/Matching Network/Content/Introduction.htm">Matching Network – Using Tuning in Circuits</a>&#160;</li>
+                <p>In this <i>Getting Started Guide</i>, you will learn about dynamic linking capabilities between HFSS and Circuit designs in the Ansys Electronics Desktop application. Specifically, the guide provides an example of a matching network for a Bluetooth chip antenna.</p>
+                <p> <img src="../Resources/Images/MatchingNetwork.png" />&#160;</p>
+                <li style="margin-top:1.6em;" data-mc-conditions="Primary.HTMLOnly"> <a href="../../Subsystems/HFSS Monocone Antenna/Content/Introduction.htm">Monocone Antenna</a>&#160;</li>
+                <p>This <i>Getting Started Guide</i> looks at the radiation pattern from a monocone antenna using the HFSS design type with an IE hybrid region applied to the model objects. An IE Region results in a fullwave Integral Equation solver being used to analyze the model. This solver is particularly well suited for analyzing large conducting objects, and it eliminates the necessity of creating an open region (that is, a vacuum or air box) around the model to determine far field effects.</p>
+                <p> <img src="../Resources/Images/MonoconeRadiationPattern_385x288.png" style="width: 385;height: 288;" />&#160;</p>
+                <li style="margin-top:1.6em;" data-mc-conditions="Primary.HTMLOnly"> <a href="../../Subsystems/HFSS Monostatic RCS using SBR/Content/Introduction.htm">Monostatic RCS using SBR+</a>&#160;</li>
+                <p>This <i>Getting Started Guide</i> describes how to use HFSS to model a Monostatic Radar Cross Section (RCS) of a metal trihedral reflector using an SBR+ Hybrid Region.</p>
+                <p> <img src="../Resources/Images/MonostaticRCS.png" />&#160;</p>
+                <li style="margin-top:1.6em;" data-mc-conditions="Primary.HTMLOnly"> <a href="../../Subsystems/HFSS Probe Feed Patch Antenna/Content/Introduction.htm">Probe Feed Patch Antenna</a>&#160;</li>
+                <p>This <i>Getting Started</i> guide assumes some familiarity with HFSS. It includes the use of Perfect E and Radiation boundaries and a Radiation Pattern plot.</p>
+                <p> <img src="../Resources/Images/ac0ffc6f.png" alt="" />&#160;</p>
+                <li style="margin-top:1.6em;" data-mc-conditions="Primary.HTMLOnly"> <a href="../../Subsystems/HFSS Radar Cross Section/Content/Introduction.htm">Radar Cross Section</a>&#160;</li>
+                <p>This guide shows how to create and solve a model for computing a radar cross section (RCS).</p>
+                <p> <img src="../Resources/Images/RadarCrossSection.png" />&#160;</p>
+                <li style="margin-top:1.6em;" data-mc-conditions="Primary.HTMLOnly"> <a href="../../Subsystems/HFSS RCS Test Model Ogive/Content/HFSSIERCSTestModel.htm">RCS Test Model (Ogive)</a>&#160;</li>
+                <p>This <i>Getting Started Guide</i> looks at the scattering from a standard Radar Cross Section (RCS) test model (specifically, the ogive) using the HFSS design type with an IE region assigned to the ogive. An IE region results in a full-wave Integral Equation solver being used to analyze the model. This solver is particularly well suited for analyzing large conducting objects, and it eliminates the necessity of creating an open region (that is, a vacuum or air box) around the model to determine far field effects. </p>
+                <p> <img src="../Resources/Images/RCS_Ogive.png" />&#160;</p>
+                <li style="margin-top:1.6em;" data-mc-conditions="Primary.HTMLOnly"> <a href="../../Subsystems/HFSS A Ridged Horn Antenna/Content/Introduction.htm">Ridged Horn Antenna</a>&#160;</li>
+                <p>This <i>Getting Started Guide</i> is written for HFSS Transient beginners as well as experienced users who are using HFSS for the first time. This manual guides you through the setup, solution, and analysis of a transient horn antenna problem.</p>
+                <p> <img src="../Resources/Images/RidgedHornAntenna.png" />&#160;</p>
+                <p>By following this guide, you will learn how to set up <a href="../HFSS/HFSSTransient.htm">HFSS transient</a> antenna problems.</p>
+                <li style="margin-top:1.6em;" data-mc-conditions="Primary.HTMLOnly"> <a href="../../Subsystems/HFSS Spiral Inductor/Content/Introduction.htm">Silicon Spiral Inductor</a>&#160;</li>
+                <p>This <i>Getting Started</i> guide assumes some familiarity with HFSS. It includes the use of Perfect E and Radiation boundaries and Output Variables in generating plots.</p>
+                <p> <img src="../Resources/Images/ac10b583.png" alt="" />&#160;</p>
+                <p> <b>Related Topic:</b> Application Specific Modeling Guide: <a href="SpiralInductorsonSiliconSubstrateApplicationSpecificModelingGuide.htm">Spiral Inductors on Silicon Substrate</a>&#160;</p>
+                <li style="margin-top:1.6em;" data-mc-conditions="Primary.HTMLOnly"> <a href="../../Subsystems/HFSS Skin Depth Seeding/Content/Introduction.htm">Skin Depth Seeding</a>&#160;</li>
+                <p>By following the steps in this guide, you will learn to use Skin Depth-Based mesh refinement for HFSS&#160;or Maxwell Modelers to specify a number of layers and a skin depth as an alternative to modeling physical layers.</p>
+                <p> <img src="../Resources/Images/SkinDepthSeeding.png" />&#160;</p>
+                <p>The guide also shows how to use mesh plots with cut planes, as well as a repurposed <b>Model Analysis</b> dialog to view and obtain statistics on layering success.</p>
+                <li style="margin-top:1.6em;" data-mc-conditions="Primary.HTMLOnly"> <a href="../../Subsystems/HFSS TDR For Coax Bend/Content/Introduction.htm">TDR for Coax Bend</a>&#160;</li>
+                <p>This <i>Getting Started Guide</i> is written for HFSS Transient beginners as well as experienced users who are using HFSS for the first time. This manual guides you through the setup, solution, and analysis of a time delayed response problem for a coax bend.</p>
+                <p> <img src="../Resources/Images/CoaxBendTDR.png" />&#160;</p>
+                <p>By following this guide, you will learn how to set up <a href="../HFSS/HFSSTransient.htm">HFSS transient</a> problems.</p>
+                <li style="margin-top:1.6em;" data-mc-conditions="Primary.HTMLOnly"> <a href="../../Subsystems/HFSS Ultra High Frequency Probe/Content/Introduction.htm">Ultra High Frequency Probe</a>&#160;</li>
+                <p>This <i>Getting Started Guide</i> assumes some familiarity with HFSS. It includes the use of boolean operations and the use of a ground plane and radiation boundaries.</p>
+                <p> <img src="../Resources/Images/gs_uhfprobe.png" />&#160;</p>
+                <li style="margin-top:1.6em;" data-mc-conditions="Primary.HTMLOnly"> <a href="../../Subsystems/HFSS Tee Waveguide Junction/Content/Introduction.htm">Waveguide T-Junction</a>&#160;</li>
+                <p>This <i>Getting Started Guide</i> is written for Ansys Electronics Desktop beginners as well as experienced users who are using the HFSS design type for the first time. This guide will lead you step-by-step through creating, solving, and analyzing the results of a T-shaped waveguide with an inductive septum. This type of structure is used to split an incoming microwave signal into two outgoing signals. The waveguide's transmission and reflection of the signal will depend on the position of the septum.</p>
+                <p> <img src="../Resources/Images/WaveguideTeeJunction.png" />&#160;</p>
+                <li style="margin-top:1.6em;" data-mc-conditions="Primary.HTMLOnly"> <a href="../../Subsystems/HFSS Tee Waveguide Optimization/Content/Introduction.htm">Waveguide T-Junction Optimization</a>&#160;</li>
+                <p>This <i>Getting Started Guide</i> is written for Optimetrics beginners as well as experienced users who are using Optimetrics for the first time. You must have completed <em>Getting Started with HFSS: A Waveguide T-Junction</em> before you begin this guide. </p>
+                <p> <img src="../Resources/Images/TeeWaveguideOptimization.png" />&#160;</p>
+                <p>You will use Ansys Electromagnetics Optimetrics software to find an optimal position for the septum. Prior to performing the optimization, you will set up and solve a parametric analysis. </p>
+            </ul>
+            <div class="relatedtopics" data-mc-autonum="&lt;b&gt;Related Topics: &lt;/b&gt;"><span class="autonumber"><span><b>Related Topics: </b></span></span>
+                <p>A list of example projects included with the HFSS installation is located<a href="ExampleProjects.htm"> here</a>.</p>
+                <p>Application Specific Modeling Guides:</p>
+                <ul>
+                    <li> <a href="AntennasApplicationSpecificModelingGuide.htm">Antennas</a>&#160;</li>
+                    <li style="margin-bottom:1.25em;"> <a href="SpiralInductorsonSiliconSubstrateApplicationSpecificModelingGuide.htm">Spiral Inductors on Silicon Substrate</a>&#160;</li>
+                </ul>
+            </div>
+        </div>
+        <hr />
+        <p class="Body" style="text-align: center;">Ansys Electromagnetics Suite <span class="mc-variable Primary.ReleaseNumber variable">2026 R1</span> - © ANSYS, Inc. All rights reserved. - Contains proprietary and confidential information of ANSYS, Inc. and its subsidiaries and affiliates.</p>
+    </body>
+</html>

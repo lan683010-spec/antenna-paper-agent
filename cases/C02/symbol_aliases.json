@@ -1,0 +1,12 @@
+{
+  "owner": "antenna_agent.case_symbol_aliases",
+  "case_id": "C02",
+  "note": "C02-local aliases for arXiv:1802.02083; not C01 ME-array symbols.",
+  "aliases": {
+    "patch_side": ["patch dimension", "square patch", "11\\.60\\s*mm", "11\\.6\\s*[×x]"],
+    "substrate_h": ["substrate", "1\\.60\\s*[×x]", "height of substrate", "h\\s*=\\s*1\\.6"],
+    "freq_low_ghz": ["5\\.0\\s*GHz", "frequency range of 5"],
+    "freq_high_ghz": ["9\\s*GHz", "5\\s*-\\s*9\\s*GHz"],
+    "s11_min_db": ["Minimum return loss", "return loss \\(S\\s*11\\)", "-26\\.60"]
+  }
+}

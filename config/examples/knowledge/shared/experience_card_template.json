@@ -1,0 +1,11 @@
+{
+  "kind": "validated_experience_template",
+  "status": "pending",
+  "title": "Template — fill before ingest",
+  "symptom": "",
+  "root_cause": "",
+  "fix": "",
+  "aedt_version": "",
+  "pyaedt_version": "",
+  "notes": "Do not retrieve until completed and status active."
+}

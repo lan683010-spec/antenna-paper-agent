@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "provider": "deepseek",
+  "base_url": "https://api.deepseek.com",
+  "api_key_env": "DEEPSEEK_API_KEY",
+  "model": "deepseek-flash",
+  "thinking": "disabled",
+  "stream": false,
+  "request_timeout_seconds": 60,
+  "max_retries": 2,
+  "max_model_requests": 8,
+  "max_http_attempts": 8,
+  "max_tool_calls": 12,
+  "max_output_tokens": 8192,
+  "context_window_tokens": null,
+  "token_safety_margin": 16384,
+  "token_budget_enabled": true,
+  "token_meter": "conservative",
+  "allow_unverified_limits": false,
+  "context_compaction": true,
+  "context_compact_each_turn": false,
+  "context_ordinary_ratio": 0.40,
+  "context_emergency_ratio": 0.98,
+  "example_only": true,
+  "notes": {
+    "limits_source": "https://api-docs.deepseek.com/quick_start/pricing",
+    "verified_at": "2026-11-17",
+    "context_window": "1M tokens (official CONTEXT LENGTH; not Cursor quota)",
+    "max_output_cap": "384K; default max_tokens when omitted by API is 8K non-thinking",
+    "meter": "conservative is request_estimate only; never labeled exact"
+  }
+}

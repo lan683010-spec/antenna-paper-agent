@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "case_id": "synthetic-null-value",
+  "design_name": "SyntheticNull",
+  "port_count": 1,
+  "mode": "mock",
+  "geometry_verified": true,
+  "parameters": [
+    {
+      "name": "length_demo",
+      "raw_expression": "unknown",
+      "value": null,
+      "unit": "mm",
+      "source_status": "missing",
+      "evidence_ids": ["todo-evidence"]
+    }
+  ]
+}

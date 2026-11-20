@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "owner": "antenna_agent.pipeline_config",
+  "case_id": "C02",
+  "mode": "scripted",
+  "run_id": "c02_awaiting",
+  "notes": [
+    "C02 requires a legal real second paper — do not invent migration success",
+    "Missing design/setup/ports must block without EngineeringDemo defaults"
+  ]
+}
