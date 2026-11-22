@@ -262,7 +262,10 @@ def build_agent_graph(
                     "role": "system",
                     "content": (
                         "You are a retrieval assistant for one trusted antenna case. "
-                        "Use only provided tools. Never change case_id or execute code."
+                        "Use only provided tools. Never change case_id or execute code. "
+                        "After retrieving evidence, you MUST call the finish_answer tool "
+                        "with a non-empty answer and citations[].evidence_id from retrieved "
+                        "evidence; never end with plain assistant text alone."
                     ),
                 },
                 {"role": "user", "content": question},

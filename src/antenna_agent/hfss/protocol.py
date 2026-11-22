@@ -221,6 +221,34 @@ def validate_worker_payload(
             "aedt_release": release,
         }
 
+    if operation == "create_setup_and_sweep":
+        if "ok" not in parsed:
+            missing.append("ok")
+        if parsed.get("hfss_solved") is True:
+            errors.append("create_setup_and_sweep must not claim hfss_solved=true")
+        business_ok = bool(parsed.get("ok")) and not missing and not errors and exit_code == 0
+        if parsed.get("ok") is False and not missing:
+            return {
+                "contract_ok": True,
+                "business_ok": False,
+                "bridge_status": "failed",
+                "errors": errors,
+                "missing_fields": missing,
+                "aedt_release": parsed.get("release")
+                if isinstance(parsed.get("release"), dict)
+                else {"status": "not_applicable", "worker_exit_code": exit_code},
+            }
+        return {
+            "contract_ok": not missing and not errors,
+            "business_ok": business_ok,
+            "bridge_status": "ok" if business_ok else "failed",
+            "errors": errors,
+            "missing_fields": missing,
+            "aedt_release": parsed.get("release")
+            if isinstance(parsed.get("release"), dict)
+            else {"status": "not_applicable", "worker_exit_code": exit_code},
+        }
+
     if operation != "read_readonly":
         return {
             "contract_ok": False,

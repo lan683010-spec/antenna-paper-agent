@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
-from antenna_agent.modeling.families import SCHEMA_OPERATIONS
+from antenna_agent.modeling.families import ALL_SCHEMA_OPERATIONS, SCHEMA_OPERATIONS
 
 SUPPORTED_OPS = SCHEMA_OPERATIONS
 SUPPORTED_UNITS = frozenset({"mm", "um", "µm", "μm", "mil", "m", "cm", "in"})
@@ -105,8 +105,20 @@ def validate_modeling_plan(plan: dict[str, Any]) -> dict[str, Any]:
             structure_ok = False
         seen_ids.add(eid)
         entity_ids.append(eid)
+        ent_type = str(ent.get("type") or "")
         size = ent.get("size") or {}
-        if not size:
+        if ent_type == "cylinder":
+            for fld in ("radius", "height"):
+                ok, reason = _is_finite_positive_number(ent.get(fld))
+                if not ok:
+                    errors.append(f"entity {eid} {fld} {reason}")
+                    structure_ok = False
+        elif ent_type == "circle":
+            ok, reason = _is_finite_positive_number(ent.get("radius"))
+            if not ok:
+                errors.append(f"entity {eid} radius {reason}")
+                structure_ok = False
+        elif not size:
             warnings.append(f"entity {eid} missing size")
             info_complete = False
         for axis, value in size.items():
@@ -114,16 +126,15 @@ def validate_modeling_plan(plan: dict[str, Any]) -> dict[str, Any]:
             if not ok:
                 errors.append(f"entity {eid} axis {axis} {reason}")
                 structure_ok = False
-        ent_type = str(ent.get("type") or "")
         if ent_type in {"box", "cylinder", "gap_region", "air_region"} and not ent.get(
             "material"
         ):
             warnings.append(f"entity {eid} missing material")
             info_complete = False
-        elif ent_type == "rectangle" and ent.get("material") in (None, ""):
-            # Port sheets may omit material intentionally.
+        elif ent_type in {"rectangle", "circle"} and ent.get("material") in (None, ""):
+            # Port sheets and Perfect-E sheets may omit volume material intentionally.
             pass
-        elif not ent.get("material") and ent_type not in {"rectangle"}:
+        elif not ent.get("material") and ent_type not in {"rectangle", "circle"}:
             warnings.append(f"entity {eid} missing material")
             info_complete = False
 
@@ -169,7 +180,7 @@ def validate_modeling_plan(plan: dict[str, Any]) -> dict[str, Any]:
 
     for op in plan.get("operations") or []:
         name = op.get("op") or op.get("operation")
-        if name not in SUPPORTED_OPS:
+        if name not in ALL_SCHEMA_OPERATIONS:
             errors.append(f"unknown operation: {name!r}")
             structure_ok = False
 

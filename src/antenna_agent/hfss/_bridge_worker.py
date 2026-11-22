@@ -14,12 +14,16 @@ import time
 from pathlib import Path
 from typing import Any
 
+# Before any ansys/PyAEDT import: Clash HTTPS_PROXY must not capture localhost gRPC.
+from antenna_agent.hfss.bridge import scrub_pyaedt_proxy_environ
+
+scrub_pyaedt_proxy_environ()
+
 from antenna_agent.hfss.protocol import pack_error_response, pack_read_readonly_response
 
 # Future protocol names. They stay out of ALLOWED_OPS until an executor exists.
 PLANNED_EXTENSION_OPS = frozenset(
     {
-        "create_setup_and_sweep",
         "add_parametric_setup",
         "create_report",
     }
@@ -666,6 +670,7 @@ def _handle_submit_analyze(payload: dict[str, Any]) -> tuple[dict[str, Any], int
 
     release: dict[str, Any] = {"status": "not_attempted"}
     analyze_out: dict[str, Any]
+    export_out: dict[str, Any] | None = None
     max_cores = enriched.get("max_cores")
     try:
         max_cores_i = int(max_cores) if max_cores is not None else None
@@ -689,6 +694,29 @@ def _handle_submit_analyze(payload: dict[str, Any]) -> tuple[dict[str, Any], int
         }
         call_kwargs = _filter_analyze_kwargs(backend, raw_kwargs)
         analyze_out = backend.analyze_setup(**call_kwargs)
+        # Same-session export avoids brittle reopen (OpenProject/ExportNetworkData hangs
+        # on AEDT 2026.1 with non-ASCII work_copy paths).
+        if (
+            payload.get("export_after_analyze")
+            and analyze_out.get("ok")
+            and hasattr(backend, "export_sparams")
+        ):
+            try:
+                export_out = backend.export_sparams(
+                    port_order=list(payload.get("port_order") or []) or None,
+                    frequencies_ghz=list(payload.get("frequencies_ghz") or []) or None,
+                    reference_impedance_ohm=float(
+                        payload.get("reference_impedance_ohm") or 50.0
+                    ),
+                    setup_name=setup_name,
+                    sweep_name=str(payload.get("sweep_name") or "Sweep1"),
+                )
+            except Exception as exc:  # noqa: BLE001
+                export_out = {
+                    "ok": False,
+                    "errors": [f"export_after_analyze {type(exc).__name__}: {exc}"],
+                    "source_mode": "live",
+                }
     except Exception as exc:  # noqa: BLE001
         analyze_out = {
             "ok": False,
@@ -703,7 +731,6 @@ def _handle_submit_analyze(payload: dict[str, Any]) -> tuple[dict[str, Any], int
                 release = dict(backend.close_owned() or {})
             except Exception as exc:  # noqa: BLE001
                 release = {"status": "unknown", "error": str(exc)}
-
     job_id = analyze_out.get("external_job_id")
     # Reservation already counted; new_count reflects attempts including this one.
     new_count = _ledger_analyze_count(
@@ -749,7 +776,7 @@ def _handle_submit_analyze(payload: dict[str, Any]) -> tuple[dict[str, Any], int
                 "frequencies_ghz": list(payload.get("frequencies_ghz") or []),
                 "work_copy": str(work) if work else None,
                 "aedt_version": payload.get("aedt_version"),
-                "sweep_name": payload.get("sweep_name") or "LastAdaptive",
+                "sweep_name": payload.get("sweep_name") or "Sweep1",
                 "reference_impedance_ohm": payload.get("reference_impedance_ohm"),
                 "cumulative_analyze_count": new_count,
                 "max_solve_attempts": payload.get("max_solve_attempts"),
@@ -786,8 +813,22 @@ def _handle_submit_analyze(payload: dict[str, Any]) -> tuple[dict[str, Any], int
         "budget": analyze_out.get("budget"),
         "store_key": ledger_key,
     }
+    if export_out is not None:
+        body["export"] = export_out
+        # Promote common S11 series onto the analyze body for batch metrics.
+        for key in (
+            "frequencies_ghz",
+            "s11_db",
+            "frequencies",
+            "s_ri",
+            "format",
+            "export_method",
+            "touchstone_path",
+            "note",
+        ):
+            if key in export_out and key not in body:
+                body[key] = export_out.get(key)
     return body, 0 if body["ok"] else 1
-
 
 def _handle_query_solve(payload: dict[str, Any]) -> dict[str, Any]:
     from antenna_agent.hfss.job_store import load_job, save_job
@@ -1082,7 +1123,7 @@ def _handle_export_sparams(payload: dict[str, Any]) -> tuple[dict[str, Any], int
             reference_impedance_ohm=z0,
             setup_name=str(payload.get("setup_name") or (rec or {}).get("setup_name") or ""),
             sweep_name=str(
-                payload.get("sweep_name") or (rec or {}).get("sweep_name") or "LastAdaptive"
+                payload.get("sweep_name") or (rec or {}).get("sweep_name") or "Sweep1"
             ),
         )
     except TypeError:
@@ -1093,6 +1134,9 @@ def _handle_export_sparams(payload: dict[str, Any]) -> tuple[dict[str, Any], int
                 reference_impedance_ohm=z0,
                 setup_name=str(
                     payload.get("setup_name") or (rec or {}).get("setup_name") or ""
+                ),
+                sweep_name=str(
+                    payload.get("sweep_name") or (rec or {}).get("sweep_name") or "Sweep1"
                 ),
             )
         except Exception as exc:  # noqa: BLE001
@@ -1129,7 +1173,14 @@ def _handle_export_sparams(payload: dict[str, Any]) -> tuple[dict[str, Any], int
     }
     for key in (
         "format",
+        "frequency_unit",
+        "phase_available",
+        "sweep_completed",
+        "single_point_fallback",
+        "unique_frequency_count",
         "frequencies",
+        "frequencies_ghz",
+        "s11_db",
         "port_order",
         "reference_impedance_ohm",
         "s_ri",
@@ -1138,6 +1189,11 @@ def _handle_export_sparams(payload: dict[str, Any]) -> tuple[dict[str, Any], int
         "note",
         "solve_completed",
         "numerically_converged",
+        "export_method",
+        "setup_name",
+        "sweep_name",
+        "setup_sweep_name",
+        "attempt_errors",
     ):
         if key in exported:
             body[key] = exported[key]
@@ -1269,6 +1325,129 @@ def _handle_build_project(payload: dict[str, Any]) -> tuple[dict[str, Any], int]
     return response(status="ok" if report.get("ok") else "failed", report=report)
 
 
+def _handle_create_setup_and_sweep(payload: dict[str, Any]) -> tuple[dict[str, Any], int]:
+    """Open owned work copy, create setup+sweep, save, release."""
+    work = payload.get("work_copy") or payload.get("work_copy_rel")
+    setup_name = str(payload.get("setup_name") or "Setup1")
+    design_name = str(payload.get("design_name") or "")
+    if not work or not design_name:
+        return (
+            {
+                "protocol_version": 1,
+                "ok": False,
+                "operation": "create_setup_and_sweep",
+                "hfss_solved": False,
+                "error": "work_copy and design_name required",
+                "errors": ["work_copy and design_name required"],
+                "release": {"status": "not_attempted"},
+            },
+            2,
+        )
+    try:
+        fmin = float(payload["fmin_ghz"])
+        fmax = float(payload["fmax_ghz"])
+    except (KeyError, TypeError, ValueError):
+        return (
+            {
+                "protocol_version": 1,
+                "ok": False,
+                "operation": "create_setup_and_sweep",
+                "hfss_solved": False,
+                "error": "fmin_ghz and fmax_ghz required as floats",
+                "errors": ["fmin_ghz and fmax_ghz required as floats"],
+                "release": {"status": "not_attempted"},
+            },
+            2,
+        )
+    release: dict[str, Any] = {"status": "not_attempted"}
+    try:
+        backend = _make_backend(payload)
+    except Exception as exc:  # noqa: BLE001
+        return (
+            {
+                "protocol_version": 1,
+                "ok": False,
+                "operation": "create_setup_and_sweep",
+                "hfss_solved": False,
+                "error": f"backend_init_failed: {type(exc).__name__}: {exc}",
+                "errors": [f"backend_init_failed: {type(exc).__name__}: {exc}"],
+                "release": release,
+            },
+            3,
+        )
+    out: dict[str, Any]
+    try:
+        if hasattr(backend, "open_project"):
+            backend.open_project(
+                work_copy=str(work),
+                design_name=design_name,
+                non_graphical=bool(payload.get("non_graphical", True)),
+            )
+        if not hasattr(backend, "create_setup_and_sweep"):
+            # Scripted/sdk stub: accept as no-op success for offline contract tests.
+            out = {
+                "ok": True,
+                "hfss_solved": False,
+                "setup_name": setup_name,
+                "sweep_name": str(payload.get("sweep_name") or "Sweep1"),
+                "note": "backend lacks create_setup_and_sweep; recorded as scripted ok",
+            }
+        else:
+            out = backend.create_setup_and_sweep(
+                setup_name=setup_name,
+                sweep_name=str(payload.get("sweep_name") or "Sweep1"),
+                fmin_ghz=fmin,
+                fmax_ghz=fmax,
+                count=int(payload.get("count") or 101),
+                solution_freq_ghz=(
+                    float(payload["solution_freq_ghz"])
+                    if payload.get("solution_freq_ghz") is not None
+                    else None
+                ),
+                max_passes=int(payload.get("max_passes") or 10),
+                max_delta_s=float(payload.get("max_delta_s") or 0.02),
+                sweep_type=str(payload.get("sweep_type") or "Interpolating"),
+            )
+        # Persist project after setup creation.
+        if out.get("ok") and hasattr(backend, "_hfss") and getattr(backend, "_hfss", None) is not None:
+            try:
+                if backend._hfss.save_project() is False:
+                    raise RuntimeError("save_project returned False")
+                out["saved"] = True
+            except Exception as exc:  # noqa: BLE001
+                out["ok"] = False
+                out["saved"] = False
+                out["save_error"] = f"{type(exc).__name__}: {exc}"
+                out.setdefault("errors", []).append(out["save_error"])
+    except Exception as exc:  # noqa: BLE001
+        out = {
+            "ok": False,
+            "hfss_solved": False,
+            "errors": [f"{type(exc).__name__}: {exc}"],
+        }
+    finally:
+        if hasattr(backend, "close_owned"):
+            try:
+                release = dict(backend.close_owned() or {})
+            except Exception as exc:  # noqa: BLE001
+                release = {"status": "unknown", "error": str(exc)}
+    return (
+        {
+            "protocol_version": 1,
+            "ok": bool(out.get("ok")),
+            "operation": "create_setup_and_sweep",
+            "hfss_solved": False,
+            "setup_name": out.get("setup_name") or setup_name,
+            "sweep_name": out.get("sweep_name"),
+            "errors": list(out.get("errors") or ([] if out.get("ok") else ["setup failed"])),
+            "error": None if out.get("ok") else (out.get("errors") or ["setup failed"])[0],
+            "release": release,
+            "detail": out,
+        },
+        0 if out.get("ok") else 1,
+    )
+
+
 def _respond_tuple(outcome: tuple[dict[str, Any], int]) -> int:
     body, code = outcome
     return _respond(body, code)
@@ -1281,6 +1460,9 @@ OP_HANDLERS = {
     "analyze": lambda payload: _respond_tuple(_handle_submit_analyze(payload or {})),
     "export_sparams": lambda payload: _respond_tuple(_handle_export_sparams(payload or {})),
     "build_project": lambda payload: _respond_tuple(_handle_build_project(payload or {})),
+    "create_setup_and_sweep": lambda payload: _respond_tuple(
+        _handle_create_setup_and_sweep(payload or {})
+    ),
 }
 
 

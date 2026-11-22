@@ -30,19 +30,58 @@ ALLOWED_OPS = frozenset(
         "submit_analyze",
         "export_sparams",
         "build_project",
+        "create_setup_and_sweep",
     }
 )
 
 # Declared for later batches. Not executable and not part of ALLOWED_OPS.
 PLANNED_EXTENSION_OPS = frozenset(
     {
-        "create_setup_and_sweep",
         "add_parametric_setup",
         "create_report",
     }
 )
 
-_HEAVY_OPERATIONS = {"build_project", "submit_analyze", "export_sparams"}
+_HEAVY_OPERATIONS = {
+    "build_project",
+    "submit_analyze",
+    "export_sparams",
+    "create_setup_and_sweep",
+}
+
+# PyAEDT gRPC connects to 127.0.0.1:<port>. If HTTPS_PROXY (e.g. Clash) is set
+# without NO_PROXY, the C-core routes loopback traffic through the proxy and hangs.
+_AEDT_PROXY_KEYS = (
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+    "grpc_proxy",
+    "GRPC_PROXY",
+)
+_AEDT_NO_PROXY = "127.0.0.1,localhost,::1"
+
+
+def sanitize_aedt_subprocess_env(env: dict[str, str] | None = None) -> dict[str, str]:
+    """Child-env for HFSS bridge workers: strip proxies so localhost gRPC is direct."""
+    out = dict(os.environ if env is None else env)
+    for key in _AEDT_PROXY_KEYS:
+        out.pop(key, None)
+    out["NO_PROXY"] = _AEDT_NO_PROXY
+    out["no_proxy"] = _AEDT_NO_PROXY
+    out["GRPC_ENABLE_HTTP_PROXY"] = "0"
+    return out
+
+
+def scrub_pyaedt_proxy_environ() -> None:
+    """In-process scrub for the bridge worker (before any ansys/PyAEDT import)."""
+    for key in _AEDT_PROXY_KEYS:
+        os.environ.pop(key, None)
+    os.environ["NO_PROXY"] = _AEDT_NO_PROXY
+    os.environ["no_proxy"] = _AEDT_NO_PROXY
+    os.environ["GRPC_ENABLE_HTTP_PROXY"] = "0"
 
 
 def bridge_timeout_seconds(operation: str, *, max_wall_time_minutes=None, deadline_unix=None) -> float:
@@ -149,7 +188,8 @@ def run_bridge(
     if not worker.is_file():
         raise FileNotFoundError(f"bridge worker missing: {worker}")
     request = {"operation": operation, "payload": payload}
-    env = os.environ.copy()
+    # Only the HFSS child is scrubbed; parent agent-run keeps HTTPS_PROXY for LLM APIs.
+    env = sanitize_aedt_subprocess_env(os.environ)
     # Ensure the HFSS interpreter imports the same antenna_agent sources.
     src_root = str(Path(__file__).resolve().parents[2])
     env["PYTHONPATH"] = src_root + os.pathsep + env.get("PYTHONPATH", "")

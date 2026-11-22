@@ -7,6 +7,10 @@ from typing import Any
 
 FAMILY_CENTER_FED_DIPOLE = "center_fed_straight_dipole"
 FAMILY_MICROSTRIP_PROBE_PATCH = "microstrip_probe_fed_patch"
+FAMILY_ME_DIPOLE_UNIT = "me_dipole_unit_approx"
+FAMILY_STACKED_PATCH_UNIT = "stacked_patch_unit_approx"
+FAMILY_OPEN_WAVEGUIDE_UNIT = "open_waveguide_unit_approx"
+FAMILY_DUAL_POL_ME_DIPOLE_SI = "dual_polarized_me_dipole_si"
 
 # Operations the ModelingPlan schema may declare vs what builders actually run.
 SCHEMA_OPERATIONS = frozenset(
@@ -25,6 +29,7 @@ SCHEMA_OPERATIONS = frozenset(
     }
 )
 
+# Core 6 MVP operations (kept frozen for backward-compatible contract tests).
 BUILDER_OPERATIONS = frozenset(
     {
         "create_box",
@@ -35,6 +40,22 @@ BUILDER_OPERATIONS = frozenset(
         "create_air_region",
     }
 )
+
+# Real-physics PCB/antenna CAD operations for multi-layer substrates, vias, cutouts, and probes.
+ADVANCED_BUILDER_OPERATIONS = frozenset(
+    {
+        "define_material",
+        "create_cylinder",
+        "create_circle",
+        "subtract",
+        "unite",
+        "assign_perfect_e",
+        "assign_wave_port",
+    }
+)
+
+ALL_BUILDER_OPERATIONS = BUILDER_OPERATIONS | ADVANCED_BUILDER_OPERATIONS
+ALL_SCHEMA_OPERATIONS = SCHEMA_OPERATIONS | ADVANCED_BUILDER_OPERATIONS
 
 
 @dataclass(frozen=True)
@@ -122,5 +143,79 @@ register_family(
         required_entities=("ground", "substrate", "patch", "probe", "port_sheet", "air_box"),
         required_ports=1,
         omitted=("srr", "switches"),
+    )
+)
+register_family(
+    AntennaFamilySpec(
+        family_id=FAMILY_ME_DIPOLE_UNIT,
+        title="ME dipole unit box approximation (partial)",
+        status="partial_builder",
+        note=(
+            "Single-unit E-arms + vertical walls + substrate + gap feed. "
+            "Never a full phased array, dual-pol feed network, or blind-spot suppression network."
+        ),
+        required_entities=(
+            "ground",
+            "substrate",
+            "arm_pos",
+            "arm_neg",
+            "wall_pos",
+            "wall_neg",
+            "port_sheet",
+            "air_box",
+        ),
+        required_ports=1,
+        omitted=("full_array", "blind_spot_network", "dual_pol_feed_network"),
+    )
+)
+register_family(
+    AntennaFamilySpec(
+        family_id=FAMILY_STACKED_PATCH_UNIT,
+        title="Stacked patch unit approximation (partial)",
+        status="partial_builder",
+        note=(
+            "Two stacked patches + spacer + gap feed only. "
+            "U-slot and multi-element arrays intentionally omitted."
+        ),
+        required_entities=(
+            "ground",
+            "substrate",
+            "lower_patch_pos",
+            "lower_patch_neg",
+            "spacer",
+            "upper_patch",
+            "port_sheet",
+            "air_box",
+        ),
+        required_ports=1,
+        omitted=("u_slot", "full_2x8_array"),
+    )
+)
+register_family(
+    AntennaFamilySpec(
+        family_id=FAMILY_OPEN_WAVEGUIDE_UNIT,
+        title="Open waveguide unit approximation (partial)",
+        status="partial_builder",
+        note=(
+            "Separate conducting walls + back short + aperture sheet. "
+            "Not a full active-scanning OEWG array."
+        ),
+        required_entities=("back_short", "wall_left", "wall_right", "wall_bottom", "wall_top", "aperture", "port_sheet", "air_box"),
+        required_ports=1,
+        omitted=("hollow_cavity_boolean", "full_array", "active_scanning_network"),
+    )
+)
+register_family(
+    AntennaFamilySpec(
+        family_id=FAMILY_DUAL_POL_ME_DIPOLE_SI,
+        title="Dual-polarized substrate-integrated ME dipole (multi-layer real physics)",
+        status="supported_builder",
+        note=(
+            "Paper-driven multi-layer PCB ME dipole with custom RF substrates, "
+            "shorting vias, grounded strips with blind vias, air grooves, and orthogonal L-probes."
+        ),
+        required_entities=("ground", "air_box"),
+        required_ports=2,
+        omitted=("full_8x8_finite_array",),
     )
 )

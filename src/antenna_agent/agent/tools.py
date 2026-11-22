@@ -959,6 +959,36 @@ def _exec_read_parameter_evidence(
             "validation": validation,
             "report_rel": rel,
         }
+    # Only identities resolved against the current registered source may enter
+    # the graph evidence registry. Never trust arbitrary ev: text in a message.
+    from antenna_agent.modeling.dependency_resolve import _load_page_span_live
+
+    ids: set[str] = set()
+
+    def collect(value: Any) -> None:
+        if isinstance(value, dict):
+            for key, child in value.items():
+                if key == "evidence_id" and isinstance(child, str):
+                    ids.add(child)
+                elif key == "evidence_ids" and isinstance(child, list):
+                    ids.update(e for e in child if isinstance(e, str))
+                else:
+                    collect(child)
+        elif isinstance(value, list):
+            for child in value:
+                collect(child)
+
+    collect(data.get("rows") or [])
+    blocks = []
+    for eid in sorted(ids):
+        if not eid.startswith("ev:"):
+            continue
+        block, error = _load_page_span_live(ctx.workspace, eid, expected_case_id=ctx.case_id)
+        if block is None:
+            return {"ok": False, "tool": tool_name, "error_type": "invalid_evidence",
+                    "error": error or "invalid page evidence identity", "report_rel": rel}
+        block["text"] = block.get("excerpt") or ""
+        blocks.append(block)
     return {
         "ok": True,
         "tool": tool_name,
@@ -970,6 +1000,7 @@ def _exec_read_parameter_evidence(
         "correction_verified": False,
         "validation": validation,
         "rows": data.get("rows") or [],
+        "context_blocks": blocks,
         "doubt_issues": data.get("doubt_issues") or [],
     }
 

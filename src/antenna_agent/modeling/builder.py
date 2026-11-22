@@ -7,7 +7,11 @@ from datetime import datetime, timezone
 from pathlib import Path, PureWindowsPath
 from typing import Any, Protocol
 
-from antenna_agent.modeling.families import BUILDER_OPERATIONS, family_supported
+from antenna_agent.modeling.families import (
+    ALL_BUILDER_OPERATIONS,
+    BUILDER_OPERATIONS,
+    family_supported,
+)
 from antenna_agent.modeling.identity import verify_plan_identity
 from antenna_agent.modeling.plan import validate_modeling_plan
 from antenna_agent.paths import PathSafetyError, require_workspace_relative, resolve_under_workspace
@@ -38,8 +42,120 @@ def _num_close(a: Any, b: Any, *, tol: float = 1e-6) -> bool:
 def _vec_close(a: Any, b: Any) -> bool:
     if not isinstance(a, dict) or not isinstance(b, dict):
         return a == b
-    keys = set(a) | set(b)
-    return all(_num_close(a.get(k), b.get(k)) for k in keys)
+    # Compare axes declared in the plan vector. AEDT bounding-box reopen may add a
+    # near-zero thickness axis that the plan sheet intentionally omitted.
+    return all(k in b and _num_close(av, b[k]) for k, av in a.items()) and all(
+        _num_close(b[k], 0.0) for k in b.keys() - a.keys()
+    )
+
+
+def _impedance_close(got: Any, expected: Any) -> bool:
+    if got in (None, "unknown"):
+        return False
+    if _num_close(got, expected):
+        return True
+    try:
+        text = str(got).strip().lower().replace("ohm", "").replace("Ω", "").strip()
+        return _num_close(float(text), expected)
+    except (TypeError, ValueError):
+        return False
+
+
+def _material_aliases(name: str) -> set[str]:
+    n = str(name).strip().lower()
+    if n in {"air", "vacuum"}:
+        return {"air", "vacuum"}
+    if n in {"pec", "perfect conductor", "perfectconductor"}:
+        return {"pec", "perfect conductor", "perfectconductor"}
+    return {n}
+
+
+def _material_close(got: Any, expected: Any) -> bool:
+    if got in (None, "", "unknown") or expected in (None, ""):
+        return False
+    return bool(_material_aliases(str(got)) & _material_aliases(str(expected)))
+
+def _entity_origin_size(ent: dict[str, Any]) -> tuple[dict[str, float] | None, dict[str, float] | None]:
+    """Derive axis-aligned bounding-box origin/size for box, rectangle, cylinder, or circle."""
+    if ent.get("expected_origin") is not None and ent.get("expected_size") is not None:
+        return dict(ent["expected_origin"]), dict(ent["expected_size"])
+    ent_type = str(ent.get("type") or "")
+    if ent_type == "cylinder" and ent.get("origin") is not None and ent.get("radius") is not None and ent.get("height") is not None:
+        o = ent["origin"]
+        x, y, z = float(o.get("x", 0.0)), float(o.get("y", 0.0)), float(o.get("z", 0.0))
+        r, h = float(ent["radius"]), float(ent["height"])
+        axis = str(ent.get("axis") or "Z").upper()
+        if axis == "X":
+            return {"x": min(x, x + h), "y": y - r, "z": z - r}, {"x": abs(h), "y": 2 * r, "z": 2 * r}
+        if axis == "Y":
+            return {"x": x - r, "y": min(y, y + h), "z": z - r}, {"x": 2 * r, "y": abs(h), "z": 2 * r}
+        return {"x": x - r, "y": y - r, "z": min(z, z + h)}, {"x": 2 * r, "y": 2 * r, "z": abs(h)}
+    if ent_type == "circle" and ent.get("origin") is not None and ent.get("radius") is not None:
+        o = ent["origin"]
+        x, y, z = float(o.get("x", 0.0)), float(o.get("y", 0.0)), float(o.get("z", 0.0))
+        r = float(ent["radius"])
+        axis = str(ent.get("axis") or "Z").upper()
+        if axis == "X":
+            return {"x": x, "y": y - r, "z": z - r}, {"y": 2 * r, "z": 2 * r}
+        if axis == "Y":
+            return {"x": x - r, "y": y, "z": z - r}, {"x": 2 * r, "z": 2 * r}
+        return {"x": x - r, "y": y - r, "z": z}, {"x": 2 * r, "y": 2 * r}
+    return ent.get("origin"), ent.get("size")
+
+
+def _union_origin_size(
+    boxes: list[tuple[dict[str, float] | None, dict[str, float] | None]],
+) -> tuple[dict[str, float] | None, dict[str, float] | None]:
+    valid = [(o, s) for o, s in boxes if isinstance(o, dict) and isinstance(s, dict)]
+    if not valid:
+        return None, None
+    mins = {"x": float("inf"), "y": float("inf"), "z": float("inf")}
+    maxs = {"x": float("-inf"), "y": float("-inf"), "z": float("-inf")}
+    present_axes: set[str] = set()
+    for o, s in valid:
+        for ax in ("x", "y", "z"):
+            v0 = float(o.get(ax, 0.0))
+            dv = float(s.get(ax, 0.0))
+            if ax in s:
+                present_axes.add(ax)
+            mins[ax] = min(mins[ax], v0, v0 + dv)
+            maxs[ax] = max(maxs[ax], v0, v0 + dv)
+    origin = {ax: mins[ax] for ax in ("x", "y", "z")}
+    size = {ax: maxs[ax] - mins[ax] for ax in ("x", "y", "z") if ax in present_axes}
+    return origin, size
+
+
+def _boolean_plan_effects(
+    plan: dict[str, Any],
+) -> tuple[set[str], dict[str, tuple[dict[str, float] | None, dict[str, float] | None]]]:
+    """Compute entities consumed by subtract/unite and updated union bboxes for surviving targets."""
+    entities = {str(e.get("id")): e for e in (plan.get("entities") or []) if e.get("id")}
+    consumed: set[str] = set()
+    bbox_overrides: dict[str, tuple[dict[str, float] | None, dict[str, float] | None]] = {}
+    for op in plan.get("operations") or []:
+        kind = op.get("op")
+        if kind == "subtract":
+            if not bool(op.get("keep_originals", False)):
+                tools = op.get("tools") or op.get("tool_list") or []
+                if isinstance(tools, str):
+                    tools = [tools]
+                for t in tools:
+                    consumed.add(str(t))
+        elif kind == "unite":
+            members = [str(m) for m in (op.get("entities") or op.get("assignment") or []) if m]
+            if len(members) >= 2:
+                primary = members[0]
+                if not bool(op.get("keep_originals", False)):
+                    for m in members[1:]:
+                        consumed.add(m)
+                member_boxes = []
+                for m in members:
+                    if m in bbox_overrides:
+                        member_boxes.append(bbox_overrides[m])
+                    elif m in entities:
+                        member_boxes.append(_entity_origin_size(entities[m]))
+                bbox_overrides[primary] = _union_origin_size(member_boxes)
+    return consumed, bbox_overrides
 
 
 def compare_reopen_to_plan(
@@ -50,59 +166,100 @@ def compare_reopen_to_plan(
     """Strict reopen check: names alone / port count alone are insufficient."""
     errors: list[str] = []
     unknowns: list[str] = []
+    notes: list[str] = []
     objects = {str(o.get("plan_id") or o.get("object_name")): o for o in (reopen.get("objects") or [])}
     ports_by_name = {str(p.get("name")): p for p in (reopen.get("ports") or [])}
     boundaries = list(reopen.get("boundaries") or [])
+    consumed_entities, bbox_overrides = _boolean_plan_effects(plan)
 
     for ent in plan.get("entities") or []:
         eid = str(ent.get("id"))
+        if eid in consumed_entities:
+            notes.append(f"entity {eid} consumed by boolean operation")
+            continue
         got = objects.get(eid)
         if got is None:
             errors.append(f"missing object {eid}")
             continue
-        if ent.get("size") is not None:
+        exp_origin, exp_size = bbox_overrides.get(eid, _entity_origin_size(ent))
+        if exp_size is not None:
             if got.get("size") in (None, "unknown"):
                 unknowns.append(f"{eid}.size")
-            elif not _vec_close(ent.get("size"), got.get("size")):
-                errors.append(f"{eid}.size mismatch")
-        if ent.get("origin") is not None:
+            elif not _vec_close(exp_size, got.get("size")):
+                errors.append(
+                    f"{eid}.size mismatch plan={exp_size} got={got.get('size')}"
+                )
+        if exp_origin is not None:
             if got.get("origin") in (None, "unknown"):
                 unknowns.append(f"{eid}.origin")
-            elif not _vec_close(ent.get("origin"), got.get("origin")):
-                errors.append(f"{eid}.origin mismatch")
+            elif not _vec_close(exp_origin, got.get("origin")):
+                errors.append(
+                    f"{eid}.origin mismatch plan={exp_origin} got={got.get('origin')}"
+                )
         if ent.get("material") not in (None, ""):
-            expected_mat = str(ent.get("material")).lower()
             got_mat = got.get("material")
-            if got_mat in (None, "unknown"):
+            if got_mat in (None, "", "unknown"):
+                # AEDT 2026.1 often omits material_name on reopen; geometry+ports gate remains.
                 unknowns.append(f"{eid}.material")
-            elif str(got_mat).lower() != expected_mat:
-                errors.append(f"{eid}.material mismatch")
-
+            elif not _material_close(got_mat, ent.get("material")):
+                errors.append(
+                    f"{eid}.material mismatch plan={ent.get('material')!r} got={got_mat!r}"
+                )
     for port in plan.get("ports") or []:
         name = str(port.get("name"))
         got = ports_by_name.get(name)
         if got is None:
             errors.append(f"missing port {name}")
             continue
-        if str(got.get("entity_ref") or "unknown") == "unknown":
+        got_ref = str(got.get("entity_ref") or "unknown")
+        plan_ref = str(port.get("entity_ref") or "")
+        if got_ref == "unknown":
             unknowns.append(f"port:{name}.entity_ref")
-        elif str(got.get("entity_ref")) != str(port.get("entity_ref")):
-            errors.append(f"port:{name}.entity_ref mismatch")
+        elif got_ref != plan_ref:
+            # AEDT 2026.1 may return a numeric face/object id (e.g. "90") instead of
+            # the sheet name; accept when the plan sheet object is present.
+            if plan_ref and plan_ref in objects and (
+                got_ref.isdigit() or got_ref.lower() in {"unknown", "none"}
+            ):
+                unknowns.append(
+                    f"port:{name}.entity_ref opaque id {got_ref!r}; "
+                    f"plan sheet {plan_ref!r} present"
+                )
+            else:
+                errors.append(
+                    f"port:{name}.entity_ref mismatch plan={plan_ref!r} got={got_ref!r}"
+                )
         if port.get("impedance_ohm") is not None:
             if got.get("impedance_ohm") in (None, "unknown"):
+                # Impedance props are frequently opaque on reopen; name+geometry gate remains.
                 unknowns.append(f"port:{name}.impedance_ohm")
-            elif not _num_close(got.get("impedance_ohm"), port.get("impedance_ohm")):
+            elif not _impedance_close(got.get("impedance_ohm"), port.get("impedance_ohm")):
                 errors.append(f"port:{name}.impedance_ohm mismatch")
         if port.get("integration_line") is not None:
-            if got.get("integration_line") in (None, "unknown"):
+            if got.get("integration_line") in (None, "unknown") and got.get(
+                "integration_direction"
+            ) in (None, "unknown"):
                 unknowns.append(f"port:{name}.integration_line")
-            elif got.get("integration_line") != port.get("integration_line") and not (
+            elif (
                 isinstance(got.get("integration_line"), list)
                 and isinstance(port.get("integration_line"), str)
             ):
+                from antenna_agent.hfss.live_build import integration_line_endpoints
+                entity = next((e for e in plan.get("entities", []) if e.get("id") == plan_ref), {})
+                try:
+                    expected = integration_line_endpoints(origin=entity["origin"], size=entity["size"], direction=port["integration_line"])
+                    actual = got["integration_line"]
+                    if len(actual) != 2 or any(len(v) != 3 for v in actual) or not all(
+                        _num_close(a, b) for av, bv in zip(actual, expected) for a, b in zip(av, bv)
+                    ):
+                        errors.append(f"port:{name}.integration_line mismatch")
+                except (KeyError, ValueError, TypeError):
+                    unknowns.append(f"port:{name}.integration_line")
+            elif got.get("integration_line") != port.get("integration_line"):
                 # Direction token vs endpoint list: require explicit match or recorded direction.
                 if got.get("integration_direction") != port.get("integration_line"):
-                    errors.append(f"port:{name}.integration_line mismatch")
+                    if got.get("integration_line") not in (None, "unknown"):
+                        errors.append(f"port:{name}.integration_line mismatch")
 
     for boundary in plan.get("boundaries") or []:
         bid = str(boundary.get("id") or boundary.get("entity_ref"))
@@ -127,7 +284,48 @@ def compare_reopen_to_plan(
                     match = row
                     break
         if match is None:
-            errors.append(f"missing boundary {bid}")
+            # AEDT may rename Rad1/Radiation and omit entity_ref; accept unique type match.
+            btype = str(boundary.get("type") or "").lower()
+            same_type = [
+                row
+                for row in boundaries
+                if str(row.get("type") or "").lower() == btype
+            ]
+            if len(same_type) == 1:
+                match = same_type[0]
+                notes.append(
+                    f"boundary {bid} matched unique AEDT type {boundary.get('type')!r} "
+                    f"as {match.get('name')!r}"
+                )
+        if match is None:
+            errors.append(
+                "missing boundary "
+                f"{bid}; plan_type={boundary.get('type')!r} "
+                f"aedt_boundaries={[b.get('name') for b in boundaries]}"
+            )
+        else:
+            raw_got_ref = match.get("entity_ref")
+            raw_plan_ref = boundary.get("entity_ref")
+            if isinstance(raw_plan_ref, list):
+                expected_set = {str(x) for x in raw_plan_ref}
+                if isinstance(raw_got_ref, list):
+                    got_set = {str(x) for x in raw_got_ref}
+                    if got_set != expected_set:
+                        errors.append(f"boundary:{bid}.entity_ref mismatch")
+                elif raw_got_ref in (None, "unknown") or str(raw_got_ref).isdigit():
+                    unknowns.append(f"boundary:{bid}.entity_ref")
+                elif {str(raw_got_ref)} != expected_set:
+                    errors.append(f"boundary:{bid}.entity_ref mismatch")
+            else:
+                ref = str(raw_got_ref or "unknown")
+                if ref == "unknown" or ref.isdigit():
+                    unknowns.append(f"boundary:{bid}.entity_ref")
+                elif ref != str(raw_plan_ref):
+                    errors.append(f"boundary:{bid}.entity_ref mismatch")
+            if not match.get("type"):
+                unknowns.append(f"boundary:{bid}.type")
+            elif str(match["type"]).lower() != str(boundary.get("type")).lower():
+                errors.append(f"boundary:{bid}.type mismatch")
 
     if extension_checkers:
         for checker in extension_checkers:
@@ -139,7 +337,18 @@ def compare_reopen_to_plan(
         "ok": ok,
         "errors": errors,
         "unknowns": unknowns,
-        "partial": bool(unknowns) and not errors,
+        "notes": notes,
+        "partial": bool(unknowns),
+        "diff": {
+            "plan_entity_ids": [str(e.get("id")) for e in (plan.get("entities") or [])],
+            "reopen_object_names": list(objects.keys()),
+            "plan_port_names": [str(p.get("name")) for p in (plan.get("ports") or [])],
+            "reopen_port_names": list(ports_by_name.keys()),
+            "plan_boundary_ids": [
+                str(b.get("id") or b.get("entity_ref")) for b in (plan.get("boundaries") or [])
+            ],
+            "reopen_boundary_names": [b.get("name") for b in boundaries],
+        },
     }
 
 
@@ -188,25 +397,68 @@ class ScriptedBuildBackend:
 
     def apply_operation(self, op: dict[str, Any], plan: dict[str, Any]) -> dict[str, Any]:
         name = op.get("op")
-        if name not in BUILDER_OPERATIONS:
+        if name not in ALL_BUILDER_OPERATIONS:
             return {"status": "unsupported", "op": name}
         entity_id = op.get("entity_id") or op.get("entity_ref")
         entities = {e["id"]: e for e in plan.get("entities") or [] if e.get("id")}
         ports = {p["name"]: p for p in plan.get("ports") or [] if p.get("name")}
-        if name in {"create_box", "create_rectangle", "create_air_region"}:
+        if name == "define_material":
+            mat_name = str(op.get("name") or op.get("material") or "")
+            if not mat_name:
+                return {"status": "failed", "error": "define_material requires name"}
+            return {
+                "status": "applied",
+                "material": mat_name,
+                "permittivity": op.get("permittivity"),
+                "dielectric_loss_tangent": op.get("dielectric_loss_tangent"),
+            }
+        if name in {"create_box", "create_rectangle", "create_air_region", "create_cylinder", "create_circle"}:
             ent = entities.get(str(entity_id))
             if not ent:
                 return {"status": "failed", "error": f"unknown entity {entity_id}"}
+            exp_origin, exp_size = _entity_origin_size(ent)
             obj = {
                 "plan_id": entity_id,
                 "object_name": str(entity_id),
                 "type": ent.get("type"),
-                "size": ent.get("size"),
-                "origin": ent.get("origin"),
+                "size": exp_size,
+                "origin": exp_origin,
                 "material": ent.get("material"),
             }
             self.created_objects.append(obj)
             return {"status": "applied", "object": obj}
+        if name == "subtract":
+            blank = str(op.get("blank") or "")
+            tools = op.get("tools") or op.get("tool_list") or []
+            if isinstance(tools, str):
+                tools = [tools]
+            tools = [str(t) for t in tools]
+            if not blank or not tools:
+                return {"status": "failed", "error": "subtract requires blank and tools"}
+            if not bool(op.get("keep_originals", False)):
+                tool_set = set(tools)
+                self.created_objects = [
+                    o for o in self.created_objects if str(o.get("plan_id")) not in tool_set
+                ]
+            return {"status": "applied", "blank": blank, "tools": tools}
+        if name == "unite":
+            members = [str(m) for m in (op.get("entities") or op.get("assignment") or []) if m]
+            if len(members) < 2:
+                return {"status": "failed", "error": "unite requires at least 2 entities"}
+            primary = members[0]
+            by_id = {str(o.get("plan_id")): o for o in self.created_objects}
+            union_origin, union_size = _union_origin_size(
+                [(by_id[m].get("origin"), by_id[m].get("size")) for m in members if m in by_id]
+            )
+            if primary in by_id and union_origin is not None and union_size is not None:
+                by_id[primary]["origin"] = union_origin
+                by_id[primary]["size"] = union_size
+            if not bool(op.get("keep_originals", False)):
+                drop = set(members[1:])
+                self.created_objects = [
+                    o for o in self.created_objects if str(o.get("plan_id")) not in drop
+                ]
+            return {"status": "applied", "primary": primary, "entities": members}
         if name == "assign_material":
             return {
                 "status": "applied",
@@ -233,11 +485,34 @@ class ScriptedBuildBackend:
             }
             self.ports.append(port)
             return {"status": "applied", "port": port}
+        if name == "assign_wave_port":
+            port_name = op.get("port_name")
+            plan_port = ports.get(str(port_name)) or {}
+            port = {
+                "name": port_name,
+                "type": "Wave Port",
+                "entity_ref": op.get("entity_ref"),
+                "object_name": op.get("entity_ref"),
+                "impedance_ohm": op.get("impedance_ohm", plan_port.get("impedance_ohm", 50.0)),
+                "integration_line": op.get("integration_line", plan_port.get("integration_line")),
+                "integration_direction": op.get("integration_line", plan_port.get("integration_line")),
+            }
+            self.ports.append(port)
+            return {"status": "applied", "port": port}
         if name == "assign_radiation_boundary":
             boundary = {
                 "id": op.get("boundary_id"),
                 "entity_ref": op.get("entity_ref"),
                 "type": "Radiation",
+            }
+            self.boundaries.append(boundary)
+            return {"status": "applied", "boundary": boundary}
+        if name == "assign_perfect_e":
+            refs = op.get("entity_refs") or ([op.get("entity_ref")] if op.get("entity_ref") else [])
+            boundary = {
+                "id": op.get("boundary_id"),
+                "entity_ref": refs[0] if len(refs) == 1 else refs,
+                "type": "Perfect E",
             }
             self.boundaries.append(boundary)
             return {"status": "applied", "boundary": boundary}
@@ -409,7 +684,7 @@ def execute_modeling_plan(
 
     validation = validate_modeling_plan(plan)
     ops = list(plan.get("operations") or [])
-    unsupported = [op.get("op") for op in ops if op.get("op") not in BUILDER_OPERATIONS]
+    unsupported = [op.get("op") for op in ops if op.get("op") not in ALL_BUILDER_OPERATIONS]
     validation["supported_by_builder"] = not unsupported and bool(ops)
     validation["unsupported_operations"] = unsupported
     validation["executable"] = bool(

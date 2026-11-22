@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -127,16 +128,21 @@ def test_classify_native_crash_and_no_retry_for_config_error():
     assert classify_worker_failure(returncode=0, produced_output=False) == "missing_output"
 
 
-def test_docling_native_crash_retries_once_then_succeeds(make_workspace, tmp_path):
+def test_docling_native_crash_retries_once_then_succeeds(make_workspace, tmp_path, monkeypatch):
     from antenna_agent.rag import parsers as parsers_mod
 
     ws = make_workspace(name="docling_retry_ok", seed_examples=False)
     pdf = ws / "cases" / "X" / "paper.pdf"
     pdf.parent.mkdir(parents=True, exist_ok=True)
     pdf.write_bytes(b"%PDF-1.4 minimal")
+    monkeypatch.setattr(parsers_mod, "docling_python", lambda: sys.executable)
+    monkeypatch.setattr(
+        parsers_mod,
+        "backend_status",
+        lambda: {"docling": {"usable": True, "python": sys.executable, "installed": True, "note": "test"}},
+    )
 
     calls = {"n": 0}
-
     def fake_runner(**kwargs):
         calls["n"] += 1
         out_path: Path = kwargs["out_path"]
@@ -188,7 +194,7 @@ def test_docling_native_crash_retries_once_then_succeeds(make_workspace, tmp_pat
     assert len(pages[0]["parser_attempts"]) == 2
 
 
-def test_docling_native_crash_twice_fails_without_pypdf_fallback(make_workspace):
+def test_docling_native_crash_twice_fails_without_pypdf_fallback(make_workspace, monkeypatch):
     from antenna_agent.rag import parsers as parsers_mod
     from antenna_agent.rag.parsers import ParserUnavailable
 
@@ -196,9 +202,14 @@ def test_docling_native_crash_twice_fails_without_pypdf_fallback(make_workspace)
     pdf = ws / "cases" / "X" / "paper.pdf"
     pdf.parent.mkdir(parents=True, exist_ok=True)
     pdf.write_bytes(b"%PDF-1.4 minimal")
+    monkeypatch.setattr(parsers_mod, "docling_python", lambda: sys.executable)
+    monkeypatch.setattr(
+        parsers_mod,
+        "backend_status",
+        lambda: {"docling": {"usable": True, "python": sys.executable, "installed": True, "note": "test"}},
+    )
 
     calls = {"n": 0}
-
     def always_crash(**kwargs):
         calls["n"] += 1
         return {
@@ -224,7 +235,7 @@ def test_docling_native_crash_twice_fails_without_pypdf_fallback(make_workspace)
     assert "pypdf" not in str(excinfo.value).lower() or "unaffected" in str(excinfo.value).lower()
 
 
-def test_docling_config_error_is_not_retried(make_workspace):
+def test_docling_config_error_is_not_retried(make_workspace, monkeypatch):
     from antenna_agent.rag import parsers as parsers_mod
     from antenna_agent.rag.parsers import ParserUnavailable
 
@@ -232,8 +243,13 @@ def test_docling_config_error_is_not_retried(make_workspace):
     pdf = ws / "cases" / "X" / "paper.pdf"
     pdf.parent.mkdir(parents=True, exist_ok=True)
     pdf.write_bytes(b"%PDF-1.4 minimal")
+    monkeypatch.setattr(parsers_mod, "docling_python", lambda: sys.executable)
+    monkeypatch.setattr(
+        parsers_mod,
+        "backend_status",
+        lambda: {"docling": {"usable": True, "python": sys.executable, "installed": True, "note": "test"}},
+    )
     calls = {"n": 0}
-
     def cfg_error(**kwargs):
         calls["n"] += 1
         return {

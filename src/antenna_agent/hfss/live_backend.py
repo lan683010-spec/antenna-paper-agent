@@ -2,11 +2,268 @@
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import Any
 
 
 PORT_TYPES = {"Lumped Port", "Wave Port", "Floquet Port", "Terminal", "Circuit Port"}
+
+
+def clear_stale_aedt_semaphores(project_path: str | Path) -> list[str]:
+    """Remove leftover *.semaphore next to a .aedt that block OpenProject after unclean exits."""
+    removed: list[str] = []
+    root = Path(project_path)
+    candidates = [root.parent / f"{root.name}results", root.with_suffix(".aedtresults")]
+    for folder in candidates:
+        if not folder.is_dir():
+            continue
+        for sem in folder.rglob("*.semaphore"):
+            try:
+                sem.unlink(missing_ok=True)
+                removed.append(str(sem))
+            except OSError:
+                continue
+    return removed
+
+
+def _sparam_v1_to_s11_series(data: dict[str, Any]) -> dict[str, Any]:
+    """Derive frequencies_ghz + s11_db from a real antenna_agent.sparam_v1 payload."""
+    freqs = list(data.get("frequencies") or [])
+    s_ri = data.get("s_ri") or []
+    unit = str(data.get("frequency_unit") or "GHz").lower()
+    scale = {"hz": 1e-9, "khz": 1e-6, "mhz": 1e-3, "ghz": 1.0}.get(unit, 1.0)
+    freqs_ghz = [float(f) * scale for f in freqs]
+    s11_db: list[float] = []
+    for mat in s_ri:
+        try:
+            re_v, im_v = float(mat[0][0][0]), float(mat[0][0][1])
+            mag = math.hypot(re_v, im_v)
+            s11_db.append(20.0 * math.log10(mag) if mag > 0 else -120.0)
+        except (TypeError, ValueError, IndexError):
+            continue
+    out: dict[str, Any] = {}
+    if freqs_ghz and s11_db and len(freqs_ghz) == len(s11_db):
+        out["frequencies_ghz"] = freqs_ghz
+        out["s11_db"] = s11_db
+    return out
+
+
+def _sweep_flags(frequencies: list[float], sweep: str) -> dict[str, Any]:
+    count = len(set(frequencies))
+    return {"unique_frequency_count": count,
+            "sweep_completed": count >= 2 and sweep != "LastAdaptive",
+            "single_point_fallback": count < 2}
+
+
+def _read_solution_series(
+    getter: Any,
+    *,
+    expr: str,
+    setup_sweep: str,
+    category: str,
+    complex_data: bool,
+) -> tuple[list[float], list[float], list[float]] | None:
+    sol = getter(
+        expressions=[expr],
+        setup_sweep_name=setup_sweep,
+        primary_sweep_variable="Freq",
+        variations={"Freq": ["All"]},
+        report_category=category,
+        domain="Sweep",
+    )
+    if sol is False or sol is None:
+        return None
+    read = getattr(sol, "get_expression_data", None)
+    if callable(read):
+        xs, ys = read(expression=expr, formula="real")
+        raw_f, real = list(xs), list(ys)  # NumPy arrays have no truth value.
+        imag: list[Any] = []
+        if complex_data:
+            xi, yi = read(expression=expr, formula="imag")
+            if list(xi) != raw_f:
+                return None
+            imag = list(yi)
+    else:
+        raw_f = list(sol.primary_sweep_values)
+        real = list(sol.data_real(expr))
+        imag = list(sol.data_imag(expr)) if complex_data else []
+    if not raw_f or len(real) != len(raw_f):
+        return None
+    if complex_data and len(imag) != len(raw_f):
+        return None
+    unit = str((getattr(sol, "units_sweeps", {}) or {}).get("Freq", "GHz")).lower()
+    scales = {"hz": 1e-9, "khz": 1e-6, "mhz": 1e-3, "ghz": 1.0}
+    freqs: list[float] = []
+    for raw in raw_f:
+        value = str(raw).strip().lower().replace(" ", "")
+        explicit = next((u for u in ("ghz", "mhz", "khz", "hz") if value.endswith(u)), None)
+        freqs.append(
+            float(value[: -len(explicit)]) * scales[explicit]
+            if explicit
+            else float(value) * scales[unit]
+        )
+    real_f = [float(v) for v in real]
+    imag_f = [float(v) for v in imag]
+    if not all(math.isfinite(v) for v in freqs + real_f + imag_f):
+        return None
+    return freqs, real_f, imag_f
+
+
+def _export_s11_via_solution_data(
+    hfss: Any, *, setup_name: str, sweep_candidates: list[str],
+    port_order: list[str] | None, reference_impedance_ohm: float,
+) -> dict[str, Any]:
+    """Export measured complex S-matrix (1-port or N-port), or explicitly amplitude-only data."""
+    getter = getattr(getattr(hfss, "post", None), "get_solution_data", None)
+    if not callable(getter):
+        return {"ok": False, "errors": ["post.get_solution_data unavailable"], "source_mode": "live"}
+    errors: list[str] = []
+    ports = list(port_order or [])
+    if not ports:
+        # Auto-discover excitations when caller did not specify port_order.
+        try:
+            exc_names = list(getattr(hfss, "excitation_names", None) or [])
+            if exc_names:
+                ports = [str(p) for p in exc_names]
+        except Exception:  # noqa: BLE001
+            pass
+    if not ports:
+        ports = ["P1"]
+
+    n_ports = len(ports)
+
+    # Multi-port complex matrix path (N >= 2): read full N x N complex S(i,j)
+    if n_ports >= 2:
+        for sweep in sweep_candidates:
+            setup_sweep = sweep if " : " in sweep else f"{setup_name} : {sweep}"
+            for category in ("Modal Solution Data", "Standard"):
+                for use_named in (True, False):
+                    freqs_ref: list[float] | None = None
+                    matrix_ri: dict[tuple[int, int], tuple[list[float], list[float]]] = {}
+                    ok_all = True
+                    for i in range(n_ports):
+                        for j in range(n_ports):
+                            pi = ports[i] if use_named else str(i + 1)
+                            pj = ports[j] if use_named else str(j + 1)
+                            expr = f"S({pi},{pj})"
+                            try:
+                                res = _read_solution_series(
+                                    getter,
+                                    expr=expr,
+                                    setup_sweep=setup_sweep,
+                                    category=category,
+                                    complex_data=True,
+                                )
+                            except Exception as exc:  # noqa: BLE001
+                                errors.append(f"{setup_sweep}/{expr}/{category}: {type(exc).__name__}: {exc}")
+                                res = None
+                            if res is None:
+                                ok_all = False
+                                break
+                            f_ij, r_ij, im_ij = res
+                            if freqs_ref is None:
+                                freqs_ref = f_ij
+                            elif len(f_ij) != len(freqs_ref) or any(abs(a - b) > 1e-9 for a, b in zip(f_ij, freqs_ref)):
+                                ok_all = False
+                                break
+                            matrix_ri[(i, j)] = (r_ij, im_ij)
+                        if not ok_all:
+                            break
+                    if ok_all and freqs_ref:
+                        s_ri = [
+                            [
+                                [[matrix_ri[(i, j)][0][k], matrix_ri[(i, j)][1][k]] for j in range(n_ports)]
+                                for i in range(n_ports)
+                            ]
+                            for k in range(len(freqs_ref))
+                        ]
+                        def _db_series(i_idx: int, j_idx: int) -> list[float]:
+                            rr, ii = matrix_ri[(i_idx, j_idx)]
+                            return [20.0 * math.log10(max(math.hypot(r, im), 1e-300)) for r, im in zip(rr, ii)]
+
+                        s11_db = _db_series(0, 0)
+                        s22_db = _db_series(1, 1)
+                        s21_db = _db_series(1, 0)
+                        s12_db = _db_series(0, 1)
+                        return {
+                            "ok": True,
+                            "format": "antenna_agent.sparam_v1",
+                            "phase_available": True,
+                            "s_ri": s_ri,
+                            "frequency_unit": "GHz",
+                            "frequencies": freqs_ref,
+                            "frequencies_ghz": freqs_ref,
+                            "s11_db": s11_db,
+                            "s22_db": s22_db,
+                            "s21_db": s21_db,
+                            "s12_db": s12_db,
+                            "isolation_min_db": min(-v for v in s21_db) if s21_db else None,
+                            "port_order": ports,
+                            "n_ports": n_ports,
+                            "reference_impedance_ohm": float(reference_impedance_ohm),
+                            "source_mode": "live",
+                            "solve_completed": True,
+                            "export_method": "get_solution_data",
+                            "setup_name": setup_name,
+                            "sweep_name": sweep,
+                            "setup_sweep_name": setup_sweep,
+                            "report_category": category,
+                            **_sweep_flags(freqs_ref, sweep),
+                            "attempt_errors": errors,
+                        }
+
+    # Single-port path (or fallback when multi-port full matrix unavailable)
+    expressions = list(dict.fromkeys([f"S({ports[0]},{ports[0]})", "S(1,1)"]))
+    for sweep in sweep_candidates:
+        setup_sweep = sweep if " : " in sweep else f"{setup_name} : {sweep}"
+        for base in expressions:
+            for complex_data in (True, False):
+                expr = base if complex_data else f"dB({base})"
+                for category in ("Modal Solution Data", "Standard"):
+                    try:
+                        res = _read_solution_series(
+                            getter,
+                            expr=expr,
+                            setup_sweep=setup_sweep,
+                            category=category,
+                            complex_data=complex_data,
+                        )
+                        if res is None:
+                            continue
+                        freqs, real, imag = res
+                        db = (
+                            [20 * math.log10(max(math.hypot(r, i), 1e-300)) for r, i in zip(real, imag)]
+                            if complex_data
+                            else real
+                        )
+                        full_ri = complex_data and len(ports) == 1
+                        return {
+                            "ok": True,
+                            "format": "antenna_agent.sparam_v1" if full_ri else "antenna_agent.s11_mag_db_v1",
+                            "phase_available": full_ri,
+                            "s_ri": [[[[r, i]]] for r, i in zip(real, imag)] if full_ri else None,
+                            "frequency_unit": "GHz",
+                            "frequencies": freqs,
+                            "frequencies_ghz": freqs,
+                            "s11_db": db,
+                            "port_order": ports,
+                            "n_ports": len(ports),
+                            "reference_impedance_ohm": float(reference_impedance_ohm),
+                            "source_mode": "live",
+                            "solve_completed": True,
+                            "export_method": "get_solution_data",
+                            "setup_name": setup_name,
+                            "sweep_name": sweep,
+                            "setup_sweep_name": setup_sweep,
+                            "expression": expr,
+                            "report_category": category,
+                            **_sweep_flags(freqs, sweep),
+                            "attempt_errors": errors,
+                        }
+                    except Exception as exc:  # noqa: BLE001
+                        errors.append(f"{setup_sweep}/{expr}/{category}: {type(exc).__name__}: {exc}")
+    return {"ok": False, "errors": errors or ["no solved report data"], "source_mode": "live"}
 
 
 class LivePyaedtBackend:
@@ -91,6 +348,9 @@ class LivePyaedtBackend:
 
         # HFSS project paths must be ASCII; design names may be Chinese.
         api_work_copy = aedt_api_path(Path(work_copy), self.path_alias)
+        # Stale *.semaphore after kill/timeout makes OpenProject hang indefinitely.
+        clear_stale_aedt_semaphores(api_work_copy)
+        clear_stale_aedt_semaphores(work_copy)
         project = desktop.odesktop.OpenProject(api_work_copy)
         self._stages["project"] = "opened"
         self._stages["project_file"] = api_work_copy
@@ -352,6 +612,199 @@ class LivePyaedtBackend:
         status = ("partial" if items else "failed") if errors else ("read" if items else "empty")
         return {"status": status, "count": len(items), "items": items, "errors": errors}
 
+    def create_setup_and_sweep(
+        self,
+        *,
+        setup_name: str,
+        sweep_name: str = "Sweep1",
+        fmin_ghz: float,
+        fmax_ghz: float,
+        count: int = 101,
+        solution_freq_ghz: float | None = None,
+        max_passes: int = 10,
+        max_delta_s: float = 0.02,
+        sweep_type: str = "Discrete",
+    ) -> dict[str, Any]:
+        """Create a driven-modal setup + frequency sweep on an owned open design.
+
+        PyAEDT 1.8 uses ``start_frequency`` / ``stop_frequency`` (not ``freqstart`` /
+        ``freqstop``). A TypeError fallback that passes frequencies as the first
+        positional args would bind them to ``unit`` and break InsertFrequencySweep.
+        """
+        if self._hfss is None or not self._owned:
+            return {
+                "ok": False,
+                "hfss_solved": False,
+                "errors": ["no owned HFSS session; open work copy first"],
+            }
+        try:
+            fmin = float(fmin_ghz)
+            fmax = float(fmax_ghz)
+            n = int(count)
+            if not (fmin > 0 and fmax > fmin and n >= 2):
+                return {
+                    "ok": False,
+                    "hfss_solved": False,
+                    "errors": ["require 0 < fmin_ghz < fmax_ghz and count >= 2"],
+                }
+            sol = float(solution_freq_ghz) if solution_freq_ghz is not None else (fmin + fmax) / 2.0
+            # Remove existing setup with same name if present (owned project only).
+            try:
+                existing = [s for s in list(self._hfss.setups or []) if getattr(s, "name", None) == setup_name]
+                for s in existing:
+                    try:
+                        s.delete()
+                    except Exception:  # noqa: BLE001
+                        pass
+            except Exception:  # noqa: BLE001
+                pass
+            setup = self._hfss.create_setup(name=setup_name)
+            if setup is False or setup is None:
+                return {
+                    "ok": False,
+                    "hfss_solved": False,
+                    "errors": ["create_setup returned False/None"],
+                }
+            props = {
+                "Frequency": f"{sol}GHz",
+                "MaximumPasses": int(max_passes),
+                "MaxDeltaS": float(max_delta_s),
+            }
+            try:
+                setup.props.update(props)
+                setup.update()
+            except Exception:  # noqa: BLE001
+                # Some PyAEDT builds prefer create_setup(kwargs) only; continue to sweep.
+                pass
+
+            type_order: list[str] = []
+            for candidate in (sweep_type, "Discrete", "Fast", "Interpolating"):
+                if candidate and candidate not in type_order:
+                    type_order.append(str(candidate))
+
+            sweep = None
+            used_type = sweep_type
+            attempt_errors: list[str] = []
+
+            create_linear = getattr(self._hfss, "create_linear_count_sweep", None)
+            if callable(create_linear):
+                for st in type_order:
+                    try:
+                        sweep = create_linear(
+                            setup=setup_name,
+                            unit="GHz",
+                            start_frequency=fmin,
+                            stop_frequency=fmax,
+                            num_of_freq_points=n,
+                            name=sweep_name,
+                            save_fields=False,
+                            save_rad_fields=False,
+                            sweep_type=st,
+                        )
+                    except TypeError:
+                        # Positional form must keep unit as the second argument.
+                        try:
+                            sweep = create_linear(
+                                setup_name,
+                                "GHz",
+                                fmin,
+                                fmax,
+                                n,
+                                name=sweep_name,
+                                sweep_type=st,
+                            )
+                        except Exception as exc:  # noqa: BLE001
+                            attempt_errors.append(
+                                f"create_linear_count_sweep positional/{st}: "
+                                f"{type(exc).__name__}: {exc}"
+                            )
+                            sweep = None
+                            continue
+                    except Exception as exc:  # noqa: BLE001
+                        attempt_errors.append(
+                            f"create_linear_count_sweep/{st}: {type(exc).__name__}: {exc}"
+                        )
+                        sweep = None
+                        continue
+                    if sweep is not False and sweep is not None:
+                        used_type = st
+                        break
+                    attempt_errors.append(f"create_linear_count_sweep/{st} returned {sweep!r}")
+                    sweep = None
+
+            if sweep is False or sweep is None:
+                create_sweep = getattr(setup, "create_frequency_sweep", None) or getattr(
+                    setup, "add_sweep", None
+                )
+                if callable(create_sweep):
+                    for st in type_order:
+                        # PyAEDT 1.8 primary names first; legacy aliases only as fallback.
+                        kw_attempts = (
+                            {
+                                "unit": "GHz",
+                                "start_frequency": fmin,
+                                "stop_frequency": fmax,
+                                "num_of_freq_points": n,
+                                "name": sweep_name,
+                                "sweep_type": st,
+                            },
+                            {
+                                "unit": "GHz",
+                                "freqstart": fmin,
+                                "freqstop": fmax,
+                                "num_of_freq_points": n,
+                                "name": sweep_name,
+                                "sweep_type": st,
+                            },
+                        )
+                        for kwargs in kw_attempts:
+                            try:
+                                sweep = create_sweep(**kwargs)
+                            except TypeError:
+                                continue
+                            except Exception as exc:  # noqa: BLE001
+                                attempt_errors.append(
+                                    f"setup.create_frequency_sweep/{st}: "
+                                    f"{type(exc).__name__}: {exc}"
+                                )
+                                sweep = None
+                                break
+                            if sweep is not False and sweep is not None:
+                                used_type = st
+                                break
+                            attempt_errors.append(
+                                f"setup.create_frequency_sweep/{st} returned {sweep!r}"
+                            )
+                            sweep = None
+                        if sweep is not False and sweep is not None:
+                            break
+
+            if sweep is False or sweep is None:
+                return {
+                    "ok": False,
+                    "hfss_solved": False,
+                    "setup_name": setup_name,
+                    "errors": attempt_errors
+                    or ["frequency sweep creation returned False/None"],
+                }
+            return {
+                "ok": True,
+                "hfss_solved": False,
+                "setup_name": setup_name,
+                "sweep_name": sweep_name,
+                "fmin_ghz": fmin,
+                "fmax_ghz": fmax,
+                "count": n,
+                "solution_freq_ghz": sol,
+                "sweep_type": used_type,
+            }
+        except Exception as exc:  # noqa: BLE001
+            return {
+                "ok": False,
+                "hfss_solved": False,
+                "errors": [f"create_setup_and_sweep {type(exc).__name__}: {exc}"],
+            }
+
     def analyze_setup(
         self,
         *,
@@ -410,7 +863,13 @@ class LivePyaedtBackend:
             analyze_kwargs["cores"] = int(max_cores)
             analyze_kwargs["num_cores"] = int(max_cores)
         try:
-            sig = inspect.signature(setup.analyze)
+            analyze_fn = getattr(self._hfss, "analyze_setup", None)
+            if callable(analyze_fn):
+                analyze_kwargs["name"] = setup_name
+                analyze_kwargs["blocking"] = True
+            else:
+                analyze_fn = setup.analyze
+            sig = inspect.signature(analyze_fn)
             params = sig.parameters
             has_var_kw = any(
                 p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
@@ -451,9 +910,9 @@ class LivePyaedtBackend:
             def _call() -> None:
                 try:
                     box["result"] = (
-                        setup.analyze(**analyze_kwargs)
+                        analyze_fn(**analyze_kwargs)
                         if analyze_kwargs
-                        else setup.analyze()
+                        else analyze_fn()
                     )
                 except Exception as exc:  # noqa: BLE001
                     box["error"] = exc
@@ -535,26 +994,70 @@ class LivePyaedtBackend:
                     "elapsed_s": elapsed,
                 }
             if result is False:
+                val_errors: list[str] = ["SDK analyze returned False"]
+                try:
+                    vfn = getattr(self._hfss, "validate_full_design", None)
+                    if callable(vfn):
+                        verrs, _vok = vfn()
+                        if isinstance(verrs, list):
+                            val_errors.extend(str(e) for e in verrs[:20])
+                except Exception:  # noqa: BLE001
+                    pass
                 return {
                     "ok": False,
                     "analyze_called": True,
                     "state": "failed",
                     "hfss_solved": False,
                     "sdk_result": "False",
-                    "errors": ["SDK analyze returned False"],
+                    "errors": val_errors,
                     "analyze_kwargs": analyze_kwargs,
                 }
+            def _setup_is_solved() -> bool:
+                try:
+                    flag = getattr(setup, "is_solved", None)
+                    if callable(flag):
+                        return bool(flag())
+                    if flag is not None:
+                        return bool(flag)
+                except Exception:  # noqa: BLE001
+                    pass
+                try:
+                    props = getattr(setup, "props", {}) or {}
+                    return bool(props.get("IsSolved") or props.get("Solved"))
+                except Exception:  # noqa: BLE001
+                    return False
+
+            # Some AEDT/PyAEDT builds return from analyze() before the sweep is
+            # marked solved — poll until solved or wall/deadline.
+            solved = _setup_is_solved()
+            poll_deadline = None
+            if wall_s is not None:
+                poll_deadline = started + wall_s
+            if deadline_unix is not None:
+                poll_deadline = (
+                    float(deadline_unix)
+                    if poll_deadline is None
+                    else min(poll_deadline, float(deadline_unix))
+                )
+            while not solved and poll_deadline is not None and time.time() < poll_deadline:
+                time.sleep(5.0)
+                solved = _setup_is_solved()
+            elapsed = time.time() - started
             job = f"live-job:{action_id or setup_name}:{self._pid}"
-            self._stages["analyze"] = "submitted"
+            self._stages["analyze"] = "succeeded" if solved else "submitted"
             return {
                 "ok": True,
                 "analyze_called": True,
-                "state": "running",
-                "hfss_solved": False,
+                "state": "succeeded" if solved else "running",
+                "hfss_solved": bool(solved),
                 "external_job_id": job,
                 "setup_name": setup_name,
                 "sdk_result": str(result)[:200] if result is not None else None,
-                "errors": [],
+                "errors": []
+                if solved
+                else [
+                    "analyze returned but setup not marked solved within wall/deadline"
+                ],
                 "analyze_kwargs": analyze_kwargs,
                 "elapsed_s": elapsed,
                 "budget": {
@@ -650,6 +1153,7 @@ class LivePyaedtBackend:
         frequencies_ghz: list[float] | None = None,
         reference_impedance_ohm: float = 50.0,
         setup_name: str | None = None,
+        sweep_name: str | None = None,
     ) -> dict[str, Any]:
         if self._hfss is None or not self._owned:
             return {
@@ -658,72 +1162,118 @@ class LivePyaedtBackend:
                 "source_mode": "live",
             }
         try:
-            import inspect
             import tempfile
 
             from antenna_agent.metrics.touchstone import import_touchstone_ri
 
             odesign = getattr(self._hfss, "odesign", None)
-            if not hasattr(self._hfss, "export_touchstone"):
-                return {
-                    "ok": False,
-                    "errors": ["PyAEDT export_touchstone unavailable; refuse synthetic S"],
-                    "source_mode": "live",
-                    "odesign_present": odesign is not None,
-                }
-            export_path = str(Path(tempfile.mkdtemp(prefix="aa_export_")) / "export.sNp")
-            sweep = "LastAdaptive"
-            # Locked signature: export_touchstone(setup, sweep, output_file, ...)
-            fn = self._hfss.export_touchstone
-            try:
-                sig = inspect.signature(fn)
-                params = list(sig.parameters)
-            except (TypeError, ValueError):
-                params = []
-            if len(params) >= 3 or not params:
-                result = fn(setup_name or "", sweep, export_path)
-            else:
-                # Older unexpected 2-arg forms — still refuse silent inventing.
-                result = fn(setup_name or "", export_path)
-            if result is False:
-                return {
-                    "ok": False,
-                    "errors": ["export_touchstone returned False"],
-                    "source_mode": "live",
-                    "touchstone_path": export_path,
-                }
-            out = Path(export_path)
-            if not out.is_file() or out.stat().st_size < 8:
-                return {
-                    "ok": False,
-                    "errors": ["export_touchstone did not create a usable file"],
-                    "source_mode": "live",
-                    "touchstone_path": export_path,
-                }
-            try:
-                data = import_touchstone_ri(
-                    out.read_text(encoding="utf-8", errors="replace"),
-                    port_order=list(port_order) if port_order else None,
-                    source_mode="live",
-                )
-            except Exception as exc:  # noqa: BLE001
-                return {
-                    "ok": False,
-                    "errors": [f"touchstone parse failed: {type(exc).__name__}: {exc}"],
-                    "source_mode": "live",
-                    "touchstone_path": export_path,
-                }
-            data["ok"] = True
-            data["touchstone_path"] = export_path
-            data["solve_completed"] = True
-            data["note"] = "Live Touchstone export parsed to sparam_v1"
-            if frequencies_ghz:
-                data["requested_frequencies_ghz"] = list(frequencies_ghz)
-            data["reference_impedance_ohm"] = float(
-                data.get("reference_impedance_ohm") or reference_impedance_ohm
+            setup = str(setup_name or "").strip() or "Setup1"
+            # Prefer the real frequency sweep (e.g. Sweep1). LastAdaptive alone often
+            # raises ExportNetworkData on Discrete/Interpolating sweeps in AEDT 2026.1.
+            sweep_candidates: list[str] = []
+            for name in (sweep_name, "Sweep1", "LastAdaptive"):
+                if name and str(name).strip() and str(name).strip() not in sweep_candidates:
+                    sweep_candidates.append(str(name).strip())
+
+            # ASCII temp path (C:/Users/...); Chinese work_copy must not be used as export target.
+            tmp_root = Path(tempfile.mkdtemp(prefix="aa_export_"))
+            export_path = str(tmp_root / "export.s1p")
+
+            attempt_errors: list[str] = []
+
+            # Prefer get_solution_data first: ExportNetworkData can hang/fail on AEDT 2026.1
+            # Discrete sweeps even when the solve itself succeeded.
+            sol = _export_s11_via_solution_data(
+                self._hfss,
+                setup_name=setup,
+                sweep_candidates=sweep_candidates,
+                port_order=list(port_order) if port_order else None,
+                reference_impedance_ohm=reference_impedance_ohm,
             )
-            data["odesign_present"] = odesign is not None
-            return data
+            if sol.get("ok"):
+                sol["odesign_present"] = odesign is not None
+                if frequencies_ghz:
+                    sol["requested_frequencies_ghz"] = list(frequencies_ghz)
+                return sol
+            attempt_errors.extend(list(sol.get("errors") or []))
+
+            touchstone_ok = False
+            used_sweep: str | None = None
+            if hasattr(self._hfss, "export_touchstone"):
+                fn = self._hfss.export_touchstone
+                for sweep in sweep_candidates:
+                    try:
+                        result = fn(setup, sweep, export_path)
+                    except TypeError:
+                        try:
+                            result = fn(setup=setup, sweep=sweep, output_file=export_path)
+                        except Exception as exc:  # noqa: BLE001
+                            attempt_errors.append(
+                                f"export_touchstone/{sweep}: {type(exc).__name__}: {exc}"
+                            )
+                            continue
+                    except Exception as exc:  # noqa: BLE001
+                        attempt_errors.append(
+                            f"export_touchstone/{sweep}: {type(exc).__name__}: {exc}"
+                        )
+                        continue
+                    out = Path(export_path)
+                    if result is False or not out.is_file() or out.stat().st_size < 8:
+                        if isinstance(result, str) and Path(result).is_file():
+                            export_path = result
+                            out = Path(export_path)
+                        if not out.is_file() or out.stat().st_size < 8:
+                            attempt_errors.append(
+                                f"export_touchstone/{sweep} returned {result!r} / empty file"
+                            )
+                            continue
+                    touchstone_ok = True
+                    used_sweep = sweep
+                    break
+            else:
+                attempt_errors.append("PyAEDT export_touchstone unavailable")
+
+            if touchstone_ok:
+                try:
+                    data = import_touchstone_ri(
+                        Path(export_path).read_text(encoding="utf-8", errors="replace"),
+                        port_order=list(port_order) if port_order else None,
+                        source_mode="live",
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    return {
+                        "ok": False,
+                        "errors": [f"touchstone parse failed: {type(exc).__name__}: {exc}"],
+                        "source_mode": "live",
+                        "touchstone_path": export_path,
+                        "attempt_errors": attempt_errors,
+                    }
+                data["ok"] = True
+                data["touchstone_path"] = export_path
+                data["solve_completed"] = True
+                data["note"] = "Live Touchstone export parsed to sparam_v1"
+                data["setup_name"] = setup
+                data["sweep_name"] = used_sweep
+                data["export_method"] = "export_touchstone"
+                data.update(_sparam_v1_to_s11_series(data))
+                data.update(_sweep_flags(data.get("frequencies_ghz", []), str(used_sweep)))
+                data["phase_available"] = True
+                if frequencies_ghz:
+                    data["requested_frequencies_ghz"] = list(frequencies_ghz)
+                data["reference_impedance_ohm"] = float(
+                    data.get("reference_impedance_ohm") or reference_impedance_ohm
+                )
+                data["odesign_present"] = odesign is not None
+                data["attempt_errors"] = attempt_errors
+                return data
+
+            return {
+                "ok": False,
+                "errors": attempt_errors
+                or ["get_solution_data and export_touchstone both failed"],
+                "source_mode": "live",
+                "odesign_present": odesign is not None,
+            }
         except Exception as exc:  # noqa: BLE001
             return {
                 "ok": False,
@@ -778,6 +1328,7 @@ class LivePyaedtBackend:
         closed = None
         released = None
         exited: bool | None = None
+        terminated = False
         if not self._owned:
             return {
                 "status": "refused",
@@ -801,8 +1352,26 @@ class LivePyaedtBackend:
         try:
             if self._pid is not None:
                 if psutil.pid_exists(self._pid):
-                    # Large C01 designs can take >30s to exit after release_desktop.
-                    psutil.Process(self._pid).wait(timeout=180)
+                    proc = psutil.Process(self._pid)
+                    # Prefer a short graceful wait; long 180s stalls burn batch time.
+                    try:
+                        proc.wait(timeout=45)
+                    except psutil.TimeoutExpired:
+                        # Owned session only: force-kill lingering ansysedt after release.
+                        try:
+                            proc.terminate()
+                            proc.wait(timeout=15)
+                            terminated = True
+                        except Exception as kill_exc:  # noqa: BLE001
+                            try:
+                                proc.kill()
+                                proc.wait(timeout=10)
+                                terminated = True
+                            except Exception as kill2:  # noqa: BLE001
+                                errors.append(
+                                    f"wait_exit TimeoutExpired then kill failed: "
+                                    f"{type(kill_exc).__name__}/{type(kill2).__name__}"
+                                )
                 exited = not psutil.pid_exists(self._pid)
             else:
                 exited = None
@@ -812,13 +1381,21 @@ class LivePyaedtBackend:
             exited = None
         self._hfss = None
         self._desktop = None
-        ok = released is not False and not errors and closed is not False
+        # Termination after a hung release is still a successful owned close.
+        fatal = [e for e in errors if not e.startswith("wait_exit TimeoutExpired")]
+        ok = (
+            released is not False
+            and closed is not False
+            and (exited is not False)
+            and not fatal
+        )
         return {
             "status": "succeeded" if ok else "failed",
             "project_closed": closed,
             "closed_owned_session": True,
             "process_exited": exited,
+            "terminated_after_timeout": terminated,
             "pid": self._pid,
             "errors": errors,
-            "note": "worker/process exit alone does not prove AEDT ended if pid unknown",
+            "note": "owned ansysedt force-terminated after 45s if release_desktop hung",
         }

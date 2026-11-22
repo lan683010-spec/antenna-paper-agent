@@ -82,12 +82,12 @@ def build_microstrip_probe_patch_plan(config: dict[str, Any]) -> dict[str, Any]:
             "size": {"x": probe, "y": probe, "z": h_sub},
             "origin": {
                 "x": probe_off - probe / 2,
-                "y": -probe / 2,
+                "y": 0.0,
                 "z": 0.0,
             },
             "material": conductor,
             "source": "engineering_assumption",
-            "note": "box approx of coaxial probe; not paper-exact",
+            "note": "box approx of coaxial probe in +Y; not paper-exact",
         },
         {
             "id": "port_sheet",
@@ -100,7 +100,7 @@ def build_microstrip_probe_patch_plan(config: dict[str, Any]) -> dict[str, Any]:
             },
             "material": None,
             "source": "engineering_assumption",
-            "note": "XZ sheet at probe; integration along z",
+            "note": "XZ sheet on probe -Y face; integration along z",
         },
         {
             "id": "air_box",

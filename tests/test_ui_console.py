@@ -740,7 +740,7 @@ def test_ui_upload_paper_pdf_and_nvidia_gemini_autodetect(tmp_path: Path):
         probe_fn=lambda url, key: (False, []),
     )
     assert gm_hint["provider_key"] == "gemini"
-    assert gm_hint["model"] == "gemini-2.5-flash"
+    assert gm_hint["model"] == "gemini-flash-lite-latest"
 
     # Gemini wire request body sanitizes unsupported JSON schema keywords without mutating TOOL_SCHEMAS
     from antenna_agent.agent.tools import TOOL_SCHEMAS

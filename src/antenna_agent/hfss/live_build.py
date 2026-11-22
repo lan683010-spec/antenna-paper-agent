@@ -7,8 +7,55 @@ from pathlib import Path
 from typing import Any
 
 from antenna_agent.hfss.solver_paths import aedt_api_path, design_name_allowed
-from antenna_agent.modeling.families import BUILDER_OPERATIONS
+from antenna_agent.modeling.families import ALL_BUILDER_OPERATIONS, BUILDER_OPERATIONS
 from antenna_agent.paths import PathSafetyError
+
+
+def rectangle_orientation_and_sizes(size: dict[str, Any]) -> tuple[str, list[float]]:
+    """Infer AEDT rectangle orientation from which two size axes are present/non-zero.
+
+    Plan entities may declare XY sheets as ``{x,y}``, XZ as ``{x,z}``, YZ as ``{y,z}``.
+    """
+    if not isinstance(size, dict):
+        raise ValueError("rectangle size must be an object")
+    axes = []
+    for axis in ("x", "y", "z"):
+        if axis not in size:
+            continue
+        try:
+            value = float(size.get(axis) or 0)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"rectangle size.{axis} must be numeric") from exc
+        if abs(value) > 0:
+            axes.append((axis, value))
+    names = "".join(axis for axis, _ in axes).upper()
+    if names == "XY":
+        return "XY", [axes[0][1], axes[1][1]]
+    if names == "XZ":
+        return "XZ", [axes[0][1], axes[1][1]]
+    if names == "YZ":
+        return "YZ", [axes[0][1], axes[1][1]]
+    raise ValueError(
+        "rectangle size must define exactly two positive axes among x/y/z "
+        f"(got {sorted(size.keys())})"
+    )
+
+
+def bbox_to_origin_size(bbox: list[Any] | tuple[Any, ...]) -> tuple[dict[str, float], dict[str, float]] | None:
+    """Convert AEDT ``[xmin,ymin,zmin,xmax,ymax,zmax]`` to origin/size dicts."""
+    if not isinstance(bbox, (list, tuple)) or len(bbox) < 6:
+        return None
+    try:
+        nums = [float(v) for v in bbox[:6]]
+    except (TypeError, ValueError):
+        return None
+    origin = {"x": nums[0], "y": nums[1], "z": nums[2]}
+    size = {
+        "x": abs(nums[3] - nums[0]),
+        "y": abs(nums[4] - nums[1]),
+        "z": abs(nums[5] - nums[2]),
+    }
+    return origin, size
 
 
 def integration_line_endpoints(
@@ -154,10 +201,39 @@ class LiveBuildBackend:
     def apply_operation(self, op: dict[str, Any], plan: dict[str, Any]) -> dict[str, Any]:
         assert self._hfss is not None
         name = op.get("op")
-        if name not in BUILDER_OPERATIONS:
+        if name not in ALL_BUILDER_OPERATIONS:
             return {"status": "unsupported", "op": name}
         unit = plan.get("length_unit") or "mm"
         entities = {e["id"]: e for e in plan.get("entities") or [] if e.get("id")}
+        if name == "define_material":
+            mat_name = str(op.get("name") or op.get("material") or "").strip()
+            if not mat_name:
+                return {"status": "failed", "error": "define_material requires name", "op": name}
+            materials = self._hfss.materials
+            mat = None
+            try:
+                if hasattr(materials, "exists_material") and materials.exists_material(mat_name):
+                    mat = materials[mat_name]
+                else:
+                    mat = materials.add_material(mat_name)
+            except Exception:  # noqa: BLE001
+                mat = materials.add_material(mat_name)
+            if not _truthy_api_result(mat):
+                return {"status": "failed", "error": f"add_material failed for {mat_name}", "op": name}
+            if op.get("permittivity") is not None:
+                mat.permittivity = float(op["permittivity"])
+            if op.get("dielectric_loss_tangent") is not None:
+                mat.dielectric_loss_tangent = float(op["dielectric_loss_tangent"])
+            if op.get("permeability") is not None:
+                mat.permeability = float(op["permeability"])
+            if op.get("conductivity") is not None:
+                mat.conductivity = float(op["conductivity"])
+            return {
+                "status": "applied",
+                "material": mat_name,
+                "permittivity": op.get("permittivity"),
+                "dielectric_loss_tangent": op.get("dielectric_loss_tangent"),
+            }
         if name in {"create_box", "create_air_region"}:
             modeler = self._hfss.modeler
             ent = entities[str(op.get("entity_id"))]
@@ -182,15 +258,77 @@ class LiveBuildBackend:
             }
             self.created_objects.append(record)
             return {"status": "applied", "object": record}
+        if name == "create_cylinder":
+            modeler = self._hfss.modeler
+            ent = entities[str(op.get("entity_id"))]
+            origin = ent.get("origin") or {}
+            axis = str(ent.get("axis") or "Z").upper()
+            radius = float(ent["radius"])
+            height = float(ent["height"])
+            obj = modeler.create_cylinder(
+                orientation=axis,
+                origin=[origin.get("x", 0), origin.get("y", 0), origin.get("z", 0)],
+                radius=radius,
+                height=height,
+                name=str(ent["id"]),
+                material=ent.get("material") or "pec",
+            )
+            if not _truthy_api_result(obj):
+                return {"status": "failed", "error": "create_cylinder returned False/None", "op": name}
+            record = {
+                "plan_id": ent["id"],
+                "object_name": getattr(obj, "name", ent["id"]),
+                "type": "cylinder",
+                "axis": axis,
+                "origin": origin,
+                "radius": radius,
+                "height": height,
+                "material": ent.get("material") or "pec",
+                "unit": unit,
+            }
+            self.created_objects.append(record)
+            return {"status": "applied", "object": record}
+        if name == "create_circle":
+            modeler = self._hfss.modeler
+            ent = entities[str(op.get("entity_id"))]
+            origin = ent.get("origin") or {}
+            axis = str(ent.get("axis") or "Z").upper()
+            plane = {"Z": "XY", "X": "YZ", "Y": "XZ"}.get(axis, axis)
+            radius = float(ent["radius"])
+            obj = modeler.create_circle(
+                orientation=plane,
+                origin=[origin.get("x", 0), origin.get("y", 0), origin.get("z", 0)],
+                radius=radius,
+                is_covered=True,
+                name=str(ent["id"]),
+            )
+            if not _truthy_api_result(obj):
+                return {"status": "failed", "error": "create_circle returned False/None", "op": name}
+            record = {
+                "plan_id": ent["id"],
+                "object_name": getattr(obj, "name", ent["id"]),
+                "type": "circle",
+                "axis": axis,
+                "plane": plane,
+                "origin": origin,
+                "radius": radius,
+                "unit": unit,
+            }
+            self.created_objects.append(record)
+            return {"status": "applied", "object": record}
         if name == "create_rectangle":
             modeler = self._hfss.modeler
             ent = entities[str(op.get("entity_id"))]
             origin = ent.get("origin") or {}
             size = ent.get("size") or {}
+            try:
+                orientation, dims = rectangle_orientation_and_sizes(size)
+            except ValueError as exc:
+                return {"status": "failed", "error": str(exc), "op": name}
             obj = modeler.create_rectangle(
-                orientation="XY",
+                orientation=orientation,
                 origin=[origin.get("x", 0), origin.get("y", 0), origin.get("z", 0)],
-                sizes=[size["x"], size["y"]],
+                sizes=dims,
                 name=str(ent["id"]),
             )
             if not _truthy_api_result(obj):
@@ -205,10 +343,46 @@ class LiveBuildBackend:
                 "type": "rectangle",
                 "size": size,
                 "origin": origin,
+                "orientation": orientation,
                 "unit": unit,
             }
             self.created_objects.append(record)
             return {"status": "applied", "object": record}
+        if name == "subtract":
+            modeler = self._hfss.modeler
+            blank = op.get("blank")
+            tools = op.get("tools") or op.get("tool_list") or []
+            if isinstance(tools, str):
+                tools = [tools]
+            keep_originals = bool(op.get("keep_originals", False))
+            ok = modeler.subtract(
+                blank_list=blank,
+                tool_list=list(tools),
+                keep_originals=keep_originals,
+            )
+            if not _truthy_api_result(ok):
+                return {"status": "failed", "error": f"subtract failed blank={blank} tools={tools}", "op": name}
+            if not keep_originals:
+                tool_set = {str(t) for t in tools}
+                self.created_objects = [
+                    o for o in self.created_objects if str(o.get("plan_id")) not in tool_set
+                ]
+            return {"status": "applied", "blank": blank, "tools": list(tools), "keep_originals": keep_originals}
+        if name == "unite":
+            modeler = self._hfss.modeler
+            members = [str(m) for m in (op.get("entities") or op.get("assignment") or []) if m]
+            if len(members) < 2:
+                return {"status": "failed", "error": "unite requires at least 2 entities", "op": name}
+            keep_originals = bool(op.get("keep_originals", False))
+            res = modeler.unite(assignment=members, keep_originals=keep_originals)
+            if not _truthy_api_result(res):
+                return {"status": "failed", "error": f"unite failed entities={members}", "op": name}
+            if not keep_originals:
+                drop = set(members[1:])
+                self.created_objects = [
+                    o for o in self.created_objects if str(o.get("plan_id")) not in drop
+                ]
+            return {"status": "applied", "primary": members[0], "entities": members}
         if name == "assign_material":
             eid = str(op.get("entity_id"))
             mat = str(op.get("material"))
@@ -264,6 +438,37 @@ class LiveBuildBackend:
             }
             self.ports.append(port)
             return {"status": "applied", "port": port}
+        if name == "assign_wave_port":
+            port_name = str(op.get("port_name"))
+            sheet = str(op.get("entity_ref"))
+            plan_ports = {p["name"]: p for p in plan.get("ports") or [] if p.get("name")}
+            plan_port = plan_ports.get(port_name) or {}
+            impedance = float(op.get("impedance_ohm", plan_port.get("impedance_ohm", 50.0)))
+            deembed = float(op.get("deembed", plan_port.get("deembed", 0.0)))
+            create_pec_cap = bool(op.get("create_pec_cap", plan_port.get("create_pec_cap", False)))
+            result = self._hfss.wave_port(
+                assignment=sheet,
+                name=port_name,
+                impedance=impedance,
+                renormalize=True,
+                deembed=deembed,
+                create_pec_cap=create_pec_cap,
+            )
+            if not _truthy_api_result(result):
+                return {
+                    "status": "failed",
+                    "error": "wave_port returned False/None",
+                    "port_name": port_name,
+                }
+            port = {
+                "name": port_name,
+                "type": "Wave Port",
+                "entity_ref": sheet,
+                "object_name": sheet,
+                "impedance_ohm": impedance,
+            }
+            self.ports.append(port)
+            return {"status": "applied", "port": port}
         if name == "assign_radiation_boundary":
             eid = str(op.get("entity_ref"))
             result = self._hfss.assign_radiation_boundary_to_objects(eid)
@@ -274,6 +479,29 @@ class LiveBuildBackend:
                     "entity_ref": eid,
                 }
             boundary = {"id": op.get("boundary_id"), "entity_ref": eid, "type": "Radiation"}
+            self.boundaries.append(boundary)
+            return {"status": "applied", "boundary": boundary}
+        if name == "assign_perfect_e":
+            refs = op.get("entity_refs") or ([op.get("entity_ref")] if op.get("entity_ref") else [])
+            refs = [str(r) for r in refs if r]
+            if not refs:
+                return {"status": "failed", "error": "assign_perfect_e requires entity_ref(s)", "op": name}
+            bname = op.get("boundary_id") or op.get("name")
+            result = self._hfss.assign_perfecte_to_sheets(
+                assignment=refs[0] if len(refs) == 1 else refs,
+                name=str(bname) if bname else None,
+            )
+            if not _truthy_api_result(result):
+                return {
+                    "status": "failed",
+                    "error": "assign_perfecte_to_sheets returned False/None",
+                    "entity_refs": refs,
+                }
+            boundary = {
+                "id": bname or getattr(result, "name", None),
+                "entity_ref": refs[0] if len(refs) == 1 else refs,
+                "type": "Perfect E",
+            }
             self.boundaries.append(boundary)
             return {"status": "applied", "boundary": boundary}
         return {"status": "unsupported", "op": name}
@@ -315,10 +543,28 @@ class LiveBuildBackend:
         except Exception as exc:  # noqa: BLE001
             errors.append(f"release {type(exc).__name__}: {exc}")
         exited = None
+        terminated = False
         try:
             if self._pid is not None:
                 if psutil.pid_exists(self._pid):
-                    psutil.Process(self._pid).wait(timeout=180)
+                    proc = psutil.Process(self._pid)
+                    try:
+                        proc.wait(timeout=45)
+                    except psutil.TimeoutExpired:
+                        try:
+                            proc.terminate()
+                            proc.wait(timeout=15)
+                            terminated = True
+                        except Exception as kill_exc:  # noqa: BLE001
+                            try:
+                                proc.kill()
+                                proc.wait(timeout=10)
+                                terminated = True
+                            except Exception as kill2:  # noqa: BLE001
+                                errors.append(
+                                    f"wait_exit TimeoutExpired then kill failed: "
+                                    f"{type(kill_exc).__name__}/{type(kill2).__name__}"
+                                )
                 exited = not psutil.pid_exists(self._pid)
         except Exception as exc:  # noqa: BLE001
             errors.append(f"wait_exit {type(exc).__name__}: {exc}")
@@ -329,6 +575,7 @@ class LiveBuildBackend:
             "status": "succeeded" if not errors else "failed",
             "closed_owned_session": True,
             "process_exited": exited,
+            "terminated_after_timeout": terminated,
             "pid": self._pid,
             "errors": errors,
         }
@@ -394,40 +641,113 @@ class LiveBuildBackend:
                 raise RuntimeError("reopened project or design identity mismatch")
             names = list(hfss.modeler.object_names)
             objects = []
+            face_owners: dict[str, str] = {}
+            object_ids: dict[str, str] = {}
             for n in names:
                 row: dict[str, Any] = {"plan_id": n, "object_name": n}
                 try:
                     obj = hfss.modeler[n]
+                    object_ids[str(obj.id)] = n
+                    for face in obj.faces:
+                        face_owners[str(face.id)] = n
                     mat = getattr(obj, "material_name", None)
                     if mat not in (None, ""):
                         row["material"] = str(mat)
                     if hasattr(obj, "bounding_box"):
-                        row["bounding_box"] = list(obj.bounding_box)
+                        bbox = list(obj.bounding_box)
+                        row["bounding_box"] = bbox
+                        parsed = bbox_to_origin_size(bbox)
+                        if parsed is not None:
+                            row["origin"], row["size"] = parsed
                 except Exception as exc:  # noqa: BLE001
                     row["read_error"] = f"{type(exc).__name__}: {exc}"
                 objects.append(row)
             port_rows = []
+            boundaries = []
             try:
                 for b in hfss.boundaries:
-                    btype = str(b.type)
+                    btype = str(getattr(b, "type", "") or "")
+                    props = getattr(b, "props", None)
+                    assignment = None
+                    if isinstance(props, dict):
+                        for key in ("Objects", "Faces", "Assignment", "ObjectsList"):
+                            raw = props.get(key)
+                            if isinstance(raw, list) and raw:
+                                owners = {
+                                    (face_owners if key == "Faces" else object_ids).get(str(v), str(v))
+                                    for v in raw
+                                }
+                                if len(owners) == 1:
+                                    assignment = next(iter(owners))
+                                elif owners:
+                                    assignment = sorted(owners)
+                                else:
+                                    assignment = "unknown"
+                                break
+                            if isinstance(raw, str) and raw.strip():
+                                assignment = raw.strip()
+                                break
+                    if assignment is None:
+                        for attr in ("object_name", "assignment", "entity"):
+                            val = getattr(b, attr, None)
+                            if isinstance(val, str) and val.strip():
+                                assignment = val.strip()
+                                break
+                            if isinstance(val, (list, tuple)) and val:
+                                assignment = str(val[0])
+                                break
                     if "Port" in btype:
+                        line = None
+                        modes = props.get("Modes", {}) if isinstance(props, dict) else {}
+                        mode = modes.get("Mode1", {})
+                        raw_line = mode.get("IntLine", {})
+                        positions = raw_line.get("GeometryPosition")
+                        if isinstance(positions, list) and len(positions) == 2:
+                            # AEDT 2026 serializes attached endpoints as geometry
+                            # positions in model units instead of Start/End.
+                            try:
+                                line = [[float(pos[f"{axis}Position"]) for axis in "XYZ"]
+                                        for pos in positions if pos.get("hasXYZ") is True]
+                                if len(line) != 2:
+                                    line = None
+                            except (KeyError, ValueError, TypeError):
+                                line = None
+                        if raw_line.get("Start") and raw_line.get("End"):
+                            from ansys.aedt.core.generic.numbers_utils import Quantity
+                            try:
+                                line = [[float(Quantity(v).to(hfss.modeler.model_units).value)
+                                         for v in raw_line[k]] for k in ("Start", "End")]
+                            except (ValueError, TypeError, AttributeError):
+                                line = None
                         port_rows.append(
                             {
                                 "name": b.name,
                                 "type": btype,
                                 "object_name": b.name,
-                                "entity_ref": "unknown",
+                                # Prefer assigned geometry sheet name when AEDT exposes it.
+                                "entity_ref": assignment or "unknown",
+                                "integration_line": line,
+                                "impedance_ohm": (
+                                    props.get("Impedance")
+                                    or props.get("Resistance")
+                                    or props.get("RenormImp")
+                                    or (mode.get("RenormImp") if isinstance(mode, dict) else None)
+                                    if isinstance(props, dict)
+                                    else None
+                                ),
                             }
                         )
-            except Exception:
-                port_rows = []
-            boundaries = []
-            try:
-                for b in hfss.boundaries:
-                    if "Port" not in str(b.type):
-                        boundaries.append({"name": b.name, "type": str(b.type)})
-            except Exception:
-                boundaries = []
+                    else:
+                        boundaries.append(
+                            {
+                                "name": b.name,
+                                "id": b.name,
+                                "type": btype,
+                                "entity_ref": assignment or "unknown",
+                            }
+                        )
+            except Exception as exc:  # noqa: BLE001
+                boundaries.append({"read_error": f"{type(exc).__name__}: {exc}"})
             result = {
                 "status": "reopened",
                 "reopened": True,
@@ -438,6 +758,11 @@ class LiveBuildBackend:
                 "boundaries": boundaries,
                 "hfss_solved": False,
                 "backend": "live",
+                "reopen_diff_hint": {
+                    "object_names": [o.get("object_name") for o in objects],
+                    "port_names": [p.get("name") for p in port_rows],
+                    "boundary_names": [b.get("name") for b in boundaries if b.get("name")],
+                },
             }
         except Exception as exc:  # noqa: BLE001 — report the failure with its actual release state
             result = {

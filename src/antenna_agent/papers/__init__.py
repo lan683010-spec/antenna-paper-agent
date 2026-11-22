@@ -1,5 +1,20 @@
 """Case paper source registry and parameter evidence reports."""
 
+from antenna_agent.papers.modeling_spec import (
+    MODELING_SPEC_SCHEMA,
+    ALLOWED_PROVENANCES,
+    merge_text_and_vision_specs,
+    normalize_length_mm,
+    validate_modeling_spec,
+)
+from antenna_agent.papers.vision_extract import (
+    OpenAICompatibleVisionClient,
+    crop_region,
+    extract_paper_modeling_spec,
+    find_candidate_spec_pages,
+    render_pdf_pages,
+)
+
 from antenna_agent.papers.evidence import (
     build_parameter_evidence_table,
     known_c01_doubt_issues,
@@ -20,6 +35,16 @@ from antenna_agent.papers.report import (
 )
 
 __all__ = [
+    "MODELING_SPEC_SCHEMA",
+    "ALLOWED_PROVENANCES",
+    "merge_text_and_vision_specs",
+    "normalize_length_mm",
+    "validate_modeling_spec",
+    "OpenAICompatibleVisionClient",
+    "crop_region",
+    "extract_paper_modeling_spec",
+    "find_candidate_spec_pages",
+    "render_pdf_pages",
     "CaseSourceRecord",
     "build_parameter_evidence_table",
     "known_c01_doubt_issues",
