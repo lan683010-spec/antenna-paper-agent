@@ -11,7 +11,12 @@ from typing import Any
 from antenna_agent import WORKSPACE_ENV, __version__
 from antenna_agent.inventory import run_inventory
 from antenna_agent.optional_deps import OptionalDependencyError
-from antenna_agent.paths import PathSafetyError, WorkspaceConfigError, resolve_configured_workspace
+from antenna_agent.paths import (
+    PathSafetyError,
+    WorkspaceConfigError,
+    resolve_configured_workspace,
+    resolve_under_workspace,
+)
 from antenna_agent.report_io import emit_stdout_json
 from antenna_agent.security.approval import APPROVAL_OPS
 from antenna_agent.validate_config import run_validate_config
@@ -135,6 +140,7 @@ def build_parser() -> argparse.ArgumentParser:
     agent.add_argument("--max-model-requests", type=int, default=None)
     agent.add_argument("--max-http-attempts", type=int, default=None)
     agent.add_argument("--max-tool-calls", type=int, default=None)
+    agent.add_argument("--tool-profile", choices=["full", "qa_readonly"], default="full")
     agent.add_argument(
         "--script",
         choices=["two_search", "conflict", "no_answer", "illegal", "cross_case", "vector_probe"],
@@ -147,6 +153,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Trusted conflict interrupt policy (not derived from --script)",
     )
     agent.add_argument("--allow-vector", action="store_true", help="Enable vector_search tool backend")
+    agent.add_argument(
+        "--allow-web-search",
+        action="store_true",
+        default=False,
+        help="Explicitly authorize policy-gated online web_search tool (default: disabled)",
+    )
     agent.add_argument("--collection", default=None, help="Vector collection name when --allow-vector")
     agent.add_argument("--model-cache", default=None, help="Local embedding cache for vector tool")
     agent.add_argument(
@@ -237,6 +249,20 @@ def build_parser() -> argparse.ArgumentParser:
     pev.add_argument("--doc-id", required=True)
     pev.add_argument("--symbol", action="append", default=None)
 
+    vision = sub.add_parser(
+        "vision-extract",
+        help="Opt-in two-pass paper vision extraction (uses the selected provider)",
+    )
+    add_ws(vision)
+    vision.add_argument("--case-id", required=True)
+    vision.add_argument("--source", required=True, help="Workspace-relative source PDF")
+    vision.add_argument("--provider", choices=["gemini", "deepseek", "openai_compatible"], default="gemini")
+    vision.add_argument("--model", default=None)
+    vision.add_argument("--base-url", default=None)
+    vision.add_argument("--pages", default=None, help="Comma-separated one-based PDF pages")
+    vision.add_argument("--dpi", type=int, default=300)
+    vision.add_argument("--crop-json", default=None, help="Workspace-relative crop-region JSON")
+
     hf = sub.add_parser("hfss-readonly", help="Read-only HFSS work-copy inspection (no solve)")
     add_ws(hf)
     hf.add_argument("--config", default="config/hfss.json")
@@ -256,9 +282,23 @@ def build_parser() -> argparse.ArgumentParser:
     hf.add_argument("--bridge-python", default=None)
     hf.add_argument("--prepare-copy-from-source", action="store_true")
 
+    from antenna_agent.hfss.cli_commands import add_hfss_commands
+
+    add_hfss_commands(sub, add_ws)
+
+    from antenna_agent.part5_cli import add_part5_commands
+
+    add_part5_commands(sub, add_ws)
+
     mp = sub.add_parser("modeling-plan", help="Validate a ModelingPlan draft (no HFSS file creation)")
     add_ws(mp)
-    mp.add_argument("--case-id", required=True)
+    source = mp.add_mutually_exclusive_group(required=True)
+    source.add_argument("--case-id")
+    source.add_argument("--from-spec", help="Workspace-relative JSON containing an antenna_recipe_v1 blueprint")
+    mp.add_argument("--mode", default="1x1", help="Compatibility flag. Set array dimensions in the blueprint.")
+    mp.add_argument("--allow-engineering-defaults", action="store_true",
+                    help="Compatibility flag. Specify engineering assumptions in the blueprint.")
+    mp.add_argument("--preflight", action=argparse.BooleanOptionalAction, default=True)
     mp.add_argument("--design-name", default=None)
     mp.add_argument("--missing", action="append", default=None)
 
@@ -338,6 +378,12 @@ def build_parser() -> argparse.ArgumentParser:
             "vector-query",
             "vector-status",
             "import-pack",
+            "install-packs",
+            "rebuild-catalog",
+            "query",
+            "sync",
+            "import-private-pdf",
+            "web-search",
         ],
     )
     kb.add_argument("--source-id")
@@ -395,6 +441,27 @@ def build_parser() -> argparse.ArgumentParser:
     kb.add_argument("--er", type=float, help="Substrate er for microstrip_patch_estimate")
     kb.add_argument("--substrate-height-mm", type=float, help="Substrate height mm for microstrip_patch_estimate")
     kb.add_argument("--max-scan-deg", type=float, help="Max scan angle for array_grating_lobe_max_spacing")
+    kb.add_argument("--query", help="Search query text for kb query / sync / web-search")
+    kb.add_argument("--pack-id", action="append", default=None, help="Select pack_id(s) for kb install-packs")
+    kb.add_argument(
+        "--init-trust-and-approve",
+        action="store_true",
+        default=False,
+        help="Operator-only: initialize trust and sign each core-pack registry approval",
+    )
+    kb.add_argument("--providers", default=None, help="Comma-separated providers for kb sync (crossref,openalex,arxiv)")
+    kb.add_argument("--provider", default="auto", help="Provider for kb web-search (auto|ddg|academic|tavily|brave|serper|deepseek_search)")
+    kb.add_argument("--year-min", type=int, default=None, help="Minimum publication year filter")
+    kb.add_argument("--year-max", type=int, default=None, help="Maximum publication year filter")
+    kb.add_argument("--max-per-provider", type=int, default=10, help="Max records per provider for kb sync")
+    kb.add_argument("--max-results", type=int, default=5, help="Max results for kb web-search")
+    kb.add_argument("--topic", action="append", default=None, help="Topic tag(s) for kb query or import-private-pdf")
+    kb.add_argument("--material", default=None, help="Material name lookup for kb query")
+    kb.add_argument("--pdf", default=None, help="Local PDF path (read-only) for kb import-private-pdf")
+    kb.add_argument("--markdown", default=None, help="Local extracted Markdown path for kb import-private-pdf")
+    kb.add_argument("--max-pages", type=int, default=None, help="Optional page limit for kb import-private-pdf")
+    kb.add_argument("--allow-web-search", action="store_true", default=False, help="Explicitly allow network in kb web-search")
+    kb.add_argument("--include-private", action="store_true", default=False, help="Include local private sources in kb route")
 
     suggest = sub.add_parser(
         "evidence-plan",
@@ -479,6 +546,8 @@ def build_parser() -> argparse.ArgumentParser:
     vcmp.add_argument("--run-id", required=True)
     vcmp.add_argument("--metric", default="reflection_db")
     vcmp.add_argument("--port", default=None)
+    vcmp.add_argument("--port-j", help="Second port for ordered coupling comparisons")
+    vcmp.add_argument("--farfield-rel", default=None)
     vcmp.add_argument("--frequency", type=float, default=None)
     vcmp.add_argument("--target-value-db", type=float, default=None)
     vcmp.add_argument("--tolerance-db", type=float, default=None)
@@ -518,7 +587,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     pdf = sub.add_parser(
         "pdf-pack",
-        help="Write minimal PDF from a Markdown report (CJK may be '?'; see gaps note)",
+        help="Write a PDF from Markdown with CJK font support",
     )
     add_ws(pdf)
     pdf.add_argument("--case-id", required=True)
@@ -532,7 +601,7 @@ def build_parser() -> argparse.ArgumentParser:
     appr.add_argument("--reason", required=True)
     appr.add_argument("--ttl", type=int, default=10, help="Minutes until expiry (max 1440)")
     appr.add_argument("--target-hash", default=None)
-    appr.add_argument("--content-hash", default=None, help="Frozen request digest (required for submit_live_solve)")
+    appr.add_argument("--content-hash", default=None, help="Frozen request digest for a content-bound approval")
     appr.add_argument("--issued-by", default="operator")
 
     appr_list = sub.add_parser("approvals", help="List pending approval tokens")
@@ -1582,6 +1651,7 @@ def _cmd_agent_run(args: argparse.Namespace, workspace: Path) -> tuple[dict[str,
         max_model_requests=args.max_model_requests,
         max_http_attempts=args.max_http_attempts,
         max_tool_calls=args.max_tool_calls,
+        tool_profile=args.tool_profile,
         enable_interrupt_on_conflict=bool(args.enable_conflict_interrupt),
         allow_vector=bool(args.allow_vector),
         collection_name=collection,
@@ -1589,6 +1659,7 @@ def _cmd_agent_run(args: argparse.Namespace, workspace: Path) -> tuple[dict[str,
         embedder=embedder,
         context_compaction=getattr(args, "context_compaction", None),
         context_compact_each_turn=getattr(args, "context_compact_each_turn", None),
+        allow_web_search=bool(getattr(args, "allow_web_search", False)),
     )
 
 
@@ -2087,6 +2158,97 @@ def _cmd_paper_evidence(args: argparse.Namespace, workspace: Path) -> tuple[dict
     }, 0
 
 
+def _atomic_write_json(path: Path, data: dict[str, Any]) -> None:
+    import os
+    import tempfile
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(data, handle, ensure_ascii=False, indent=2, allow_nan=False)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def _cmd_vision_extract(args: argparse.Namespace, workspace: Path) -> tuple[dict[str, Any], int]:
+    from antenna_agent.papers.modeling_spec import validate_modeling_spec
+    from antenna_agent.papers.vision_extract import (
+        OpenAICompatibleVisionClient,
+        VisionExtractionError,
+        extract_paper_modeling_spec,
+        redact_secrets,
+    )
+    from antenna_agent.paths import PathSafetyError
+
+    spec_rel = f"reports/development/cases/{args.case_id}/modeling_spec.json"
+    verification_rel = f"reports/development/cases/{args.case_id}/vision_verification.json"
+    try:
+        source = resolve_under_workspace(workspace, args.source)
+        pages = None
+        if args.pages is not None:
+            pages = [int(item.strip()) for item in args.pages.split(",") if item.strip()]
+            if not pages:
+                raise ValueError("--pages must contain one-based page numbers")
+        crop_regions = None
+        if args.crop_json:
+            crop_path = resolve_under_workspace(workspace, args.crop_json)
+            raw_crops = json.loads(crop_path.read_text(encoding="utf-8"))
+            if not isinstance(raw_crops, dict):
+                raise ValueError("crop JSON must be an object")
+            crop_regions = {
+                str(name): (int(value[0]), tuple(float(x) for x in value[1]))
+                for name, value in raw_crops.items()
+            }
+        client = OpenAICompatibleVisionClient(
+            args.provider,
+            base_url=args.base_url,
+            model=args.model,
+        )
+        output_dir = resolve_under_workspace(
+            workspace, f"reports/development/cases/{args.case_id}/vision_pages"
+        )
+        spec, verification = extract_paper_modeling_spec(
+            source,
+            case_id=args.case_id,
+            output_dir=output_dir,
+            client=client,
+            pages=pages,
+            dpi=args.dpi,
+            crop_regions=crop_regions,
+        )
+        validation = validate_modeling_spec(spec)
+        if not validation.get("ok"):
+            raise VisionExtractionError("Extracted modeling spec failed validation")
+        _atomic_write_json(resolve_under_workspace(workspace, spec_rel), spec)
+        _atomic_write_json(resolve_under_workspace(workspace, verification_rel), verification)
+        return {
+            "ok": True,
+            "case_id": args.case_id,
+            "spec_rel": spec_rel,
+            "verification_rel": verification_rel,
+            "validation": validation,
+            "n_parameters": len(spec.get("parameters") or {}),
+            "n_unknowns": len(spec.get("unknowns") or []),
+            "hfss_solved": False,
+        }, 0
+    except (VisionExtractionError, PathSafetyError, ValueError, OSError) as exc:
+        return {
+            "ok": False,
+            "case_id": args.case_id,
+            "spec_rel": spec_rel,
+            "verification_rel": verification_rel,
+            "error_type": type(exc).__name__,
+            "error": redact_secrets(str(exc)),
+            "hfss_solved": False,
+        }, 1
+
+
 def _cmd_hfss_readonly(args: argparse.Namespace, workspace: Path) -> tuple[dict[str, Any], int]:
     from antenna_agent.hfss.config import load_hfss_config
     from antenna_agent.hfss.copy_guard import prepare_work_copy
@@ -2215,6 +2377,29 @@ def _cmd_hfss_readonly(args: argparse.Namespace, workspace: Path) -> tuple[dict[
 
 def _cmd_modeling_plan(args: argparse.Namespace, workspace: Path) -> tuple[dict[str, Any], int]:
     from antenna_agent.modeling.plan import build_modeling_plan
+
+    if args.from_spec is not None:
+        import json
+
+        from antenna_agent.modeling.dispatcher import build_plan_from_spec
+        from antenna_agent.paths import PathSafetyError, require_workspace_relative, resolve_under_workspace
+
+        try:
+            require_workspace_relative(args.from_spec)
+            source = resolve_under_workspace(workspace, args.from_spec)
+            spec = json.loads(source.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError, PathSafetyError) as exc:
+            return {"status": "invalid", "errors": [str(exc)], "hfss_file_created": False, "hfss_solved": False}, 2
+        options = {"design_name": args.design_name} if args.design_name else {}
+        plan = build_plan_from_spec(
+            spec, mode=args.mode, allow_engineering_defaults=args.allow_engineering_defaults,
+            run_preflight=args.preflight, **options,
+        )
+        is_executable = plan["status"] == "executable"
+        ok = is_executable and plan.get("preflight", {}).get("ok", True)
+        status = "ok" if ok else "preflight_failed" if is_executable else "needs_evidence"
+        return {"status": status, "workspace": str(workspace), "plan": plan,
+                "hfss_file_created": False, "hfss_solved": False}, 0 if ok else 2
 
     plan = build_modeling_plan(
         case_id=args.case_id,
@@ -2412,16 +2597,24 @@ def _cmd_kb(args: argparse.Namespace, workspace: Path) -> tuple[dict[str, Any], 
         if action in {"stats", "health"}:
             return {"ok": True, **health_and_stats(workspace)}, 0
         if action == "route":
-            from antenna_agent.knowledge.policy import operator_policy
+            from antenna_agent.knowledge.policy import ACCESS_PRIVATE, operator_policy
 
             if not args.question:
                 return {"ok": False, "errors": ["--question required"]}, 2
             # Operator CLI grants workspace whitelist intersection explicitly.
             allow_shared = not bool(getattr(args, "no_shared", False))
+            priv_sources = None
+            if bool(getattr(args, "include_private", False)):
+                priv_sources = frozenset(
+                    str(s.get("source_id"))
+                    for s in list_sources(workspace)
+                    if s.get("access") == ACCESS_PRIVATE and s.get("source_id")
+                )
             policy = operator_policy(
                 workspace,
                 case_id=args.case_id,
                 allow_shared=allow_shared,
+                allowed_private_sources=priv_sources,
                 aedt_version=args.aedt_version,
                 pyaedt_version=args.pyaedt_version,
             )
@@ -2558,6 +2751,147 @@ def _cmd_kb(args: argparse.Namespace, workspace: Path) -> tuple[dict[str, Any], 
                 "freshness_notes": notes[:20],
                 "degraded": bool(ranking.get("degraded")),
             }, 0 if ranking.get("vector_ok") else 1
+        if action == "install-packs":
+            from antenna_agent.knowledge.catalog_db import rebuild_catalog
+            from antenna_agent.knowledge.packs import install_core_knowledge_packs
+            from antenna_agent.security.approval import ApprovalDenied
+
+            activate = not bool(args.no_activate)
+            try:
+                installed = install_core_knowledge_packs(
+                    workspace,
+                    pack_ids=args.pack_id,
+                    ingest=True,
+                    activate=activate,
+                    init_trust_and_approve=bool(args.init_trust_and_approve),
+                )
+            except ApprovalDenied as exc:
+                payload = getattr(exc, "payload", {}) or {}
+                return {
+                    "ok": False,
+                    "error_type": str(payload.get("error_type") or "approval_denied"),
+                    "error": str(exc),
+                    "approval": payload,
+                    "remediation": (
+                        "Re-run `kb install-packs --init-trust-and-approve` to initialize "
+                        "workspace trust and record signed operator approvals for bundled core packs."
+                    ),
+                }, 1
+            cat = rebuild_catalog(workspace) if installed.get("ok") else None
+            return {"ok": bool(installed.get("ok")), "install": installed, "catalog": cat}, (
+                0 if installed.get("ok") else 1
+            )
+        if action == "rebuild-catalog":
+            from antenna_agent.knowledge.catalog_db import catalog_stats, rebuild_catalog
+
+            built = rebuild_catalog(workspace)
+            stats = catalog_stats(workspace) if built.get("ok") else None
+            return {"ok": bool(built.get("ok")), "rebuild": built, "stats": stats}, (
+                0 if built.get("ok") else 1
+            )
+        if action == "query":
+            from antenna_agent.knowledge.catalog_db import search_catalog
+
+            q = args.query or args.question
+            if not q and not args.material:
+                return {"ok": False, "errors": ["--query (or --question / --material) required"]}, 2
+            res = search_catalog(
+                workspace,
+                q or str(args.material),
+                knowledge_role=args.role,
+                library_id=args.library_id,
+                aedt_version=args.aedt_version,
+                pyaedt_version=args.pyaedt_version,
+                topics=args.topic,
+                year_min=args.year_min,
+                year_max=args.year_max,
+                material_name=args.material,
+                freq_ghz=args.frequency,
+                top_k=int(getattr(args, "top_k", 5) or 5),
+            )
+            return res, 0 if res.get("ok") else 1
+        if action == "sync":
+            from antenna_agent.knowledge.catalog_db import rebuild_catalog
+            from antenna_agent.knowledge.ieee_sync import sync_ieee_advances_to_workspace
+
+            q = args.query or args.question
+            if not q:
+                return {"ok": False, "errors": ["--query required for kb sync"]}, 2
+            provs = (
+                [p.strip() for p in str(args.providers).split(",") if p.strip()]
+                if args.providers
+                else None
+            )
+            synced = sync_ieee_advances_to_workspace(
+                workspace,
+                q,
+                providers=provs,
+                max_per_provider=int(args.max_per_provider or 10),
+                year_min=args.year_min,
+            )
+            cat = rebuild_catalog(workspace) if synced.get("ingested_sources") else None
+            return {"ok": bool(synced.get("ok")), "sync": synced, "catalog": cat}, (
+                0 if synced.get("ok") else 1
+            )
+        if action == "import-private-pdf":
+            from antenna_agent.knowledge.catalog_db import rebuild_catalog
+            from antenna_agent.knowledge.ieee_sync import (
+                import_private_local_markdown,
+                import_private_local_pdf,
+            )
+
+            activate = not bool(args.no_activate)
+            if args.markdown:
+                if not args.source_id or not args.title:
+                    return {
+                        "ok": False,
+                        "errors": ["--source-id and --title required with --markdown"],
+                    }, 2
+                res = import_private_local_markdown(
+                    workspace,
+                    Path(args.markdown),
+                    source_id=args.source_id,
+                    title=args.title,
+                    library_id=args.library_id or "shared_theory",
+                    knowledge_role=args.role or "theory",
+                    topics=args.topic,
+                    aedt_version=args.aedt_version,
+                    pyaedt_version=args.pyaedt_version,
+                    activate=activate,
+                )
+            elif args.pdf:
+                res = import_private_local_pdf(
+                    workspace,
+                    Path(args.pdf),
+                    title=args.title,
+                    source_id=args.source_id,
+                    library_id=args.library_id or "shared_theory",
+                    knowledge_role=args.role or "theory",
+                    topics=args.topic,
+                    aedt_version=args.aedt_version,
+                    pyaedt_version=args.pyaedt_version,
+                    max_pages=args.max_pages,
+                    activate=activate,
+                )
+            else:
+                return {"ok": False, "errors": ["--pdf or --markdown required"]}, 2
+            cat = rebuild_catalog(workspace) if res.get("ok") else None
+            return {"ok": bool(res.get("ok")), "import": res, "catalog": cat}, (
+                0 if res.get("ok") else 1
+            )
+        if action == "web-search":
+            from antenna_agent.knowledge.web_search import web_search
+
+            q = args.query or args.question
+            if not q:
+                return {"ok": False, "errors": ["--query required for kb web-search"]}, 2
+            res = web_search(
+                q,
+                allow_web_search=bool(args.allow_web_search),
+                provider=args.provider or "auto",
+                max_results=int(args.max_results or 5),
+            )
+            return res, 0 if res.get("ok") else 1
     except (PathSafetyError, ValueError, FileNotFoundError, json.JSONDecodeError) as exc:
         return {"ok": False, "errors": [str(exc)]}, 2
     return {"ok": False, "errors": [f"unhandled kb action {action}"]}, 2
@@ -2675,9 +3009,11 @@ def _cmd_verified_compare(
         run_id=args.run_id,
         metric=args.metric,
         port=args.port,
+        port_j=args.port_j,
         frequency=args.frequency,
         target_value_db=args.target_value_db,
         tolerance_db=args.tolerance_db,
+        farfield_rel=args.farfield_rel,
     )
     # Refuse any attempt to pass ledger_verified via CLI — service owns it.
     result["cli_note"] = "ledger_verified resolved by trusted service only"
@@ -2802,7 +3138,8 @@ def _cmd_modeling_build(args: argparse.Namespace, workspace: Path) -> tuple[dict
         )
     else:
         from antenna_agent.hfss.config import load_hfss_config
-        from antenna_agent.hfss.live_build import LiveBuildBackend
+        from antenna_agent.hfss.bridge_build import BridgeBuildBackend
+        from antenna_agent.hfss.cli_commands import _bridge_python
 
         hfss_cfg_path = (
             resolve_under_workspace(workspace, args.hfss_config)
@@ -2825,7 +3162,16 @@ def _cmd_modeling_build(args: argparse.Namespace, workspace: Path) -> tuple[dict
             if getattr(args, "non_graphical", None) is None
             else bool(args.non_graphical)
         )
-        backend = LiveBuildBackend(
+        try:
+            interpreter = _bridge_python(workspace, hfss_cfg, "live")
+        except ValueError as exc:
+            return {
+                "status": "refused", "error_type": "bridge_configuration_invalid",
+                "errors": [str(exc)], "hfss_solved": False, "geometry_created": False,
+            }, 2
+        backend = BridgeBuildBackend(
+            bridge_python=interpreter, workspace=workspace, plan=plan,
+            project_rel=args.output_rel, backend_mode="live", enforce_approval=True,
             aedt_version=str(hfss_cfg["aedt_version"]),
             expected_executable=str(hfss_cfg["expected_executable"]),
             student_version=bool(hfss_cfg.get("student_version", False)),
@@ -2859,9 +3205,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         return int(code)
 
+    from antenna_agent.part5_cli import PART5_COMMANDS, run_part5_command
+
     try:
         workspace = resolve_configured_workspace(args.workspace)
     except WorkspaceConfigError as exc:
+        if args.command == "eval-run" and args.conformance_only and args.out_dir is None:
+            report, code = run_part5_command(args, Path.cwd())
+            emit_report(report)
+            return code
         emit_report(
             {
                 "status": "invalid",
@@ -2878,6 +3230,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
 
     try:
+        if args.command in PART5_COMMANDS:
+            report, code = run_part5_command(args, workspace)
+            emit_report(report)
+            return code
         if args.command == "inventory":
             report, code = run_inventory(
                 workspace=workspace,
@@ -2950,6 +3306,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             return code
         if args.command == "paper-evidence":
             report, code = _cmd_paper_evidence(args, workspace)
+            emit_report(report)
+            return code
+        if args.command == "vision-extract":
+            report, code = _cmd_vision_extract(args, workspace)
+            emit_report(report)
+            return code
+        if args.command in {"hfss-build", "hfss-solve", "hfss-export"}:
+            from antenna_agent.hfss.cli_commands import run_hfss_command
+
+            report, code = run_hfss_command(args, workspace)
             emit_report(report)
             return code
         if args.command == "hfss-readonly":
@@ -3076,3 +3442,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             }
         )
         return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

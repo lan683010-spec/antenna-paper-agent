@@ -133,9 +133,9 @@ def _interrupt_run(ws, tid, libs, chunks_rel):
                     "id": "kw",
                     "type": "function",
                     "function": {
-                        "name": "keyword_search",
+                        "name": "search",
                         "arguments": json.dumps(
-                            {"query": "length_demo", "top_k": 5}, ensure_ascii=False
+                            {"method": "keyword", "query": "length_demo", "top_k": 5}, ensure_ascii=False
                         ),
                     },
                 }

@@ -153,6 +153,17 @@ def test_b7g2_worker_action_ledger_idempotent(tmp_path, monkeypatch):
         "work_copy": str(tmp_path / "w.aedt"),
     }
     (tmp_path / "w.aedt").write_bytes(b"$begin 'AnsoftProject'\n" + b"x" * 80)
+    from antenna_agent.hfss.copy_guard import record_owned_work_copy
+    from antenna_agent.hfss.request_identity import solve_content_hash
+    from antenna_agent.security.approval import issue_approval
+
+    work = tmp_path / "w.aedt"
+    record_owned_work_copy(tmp_path, work)
+    digest = solve_content_hash(work, "D", "S1")
+    payload.update(workspace=str(tmp_path), target_rel=work.name, content_hash=digest)
+    for _ in range(2):
+        assert issue_approval("submit_live_solve", workspace=tmp_path, target=work.name,
+                              content_hash=digest, reason="offline worker ledger test")["ok"]
     first, code1 = worker._handle_submit_analyze(payload)
     second, code2 = worker._handle_submit_analyze(payload)
     assert code1 == 0 and first.get("analyze_called") is True

@@ -231,6 +231,40 @@ class ScriptedHfssBackend:
             "errors": [],
         }
 
+    def create_setup_and_sweep(
+        self, *, setup_name: str, sweep_name: str = "Sweep1",
+        save_fields: bool = False, save_rad_fields: bool = False,
+        infinite_sphere: dict[str, Any] | bool = False, **options: Any,
+    ) -> dict[str, Any]:
+        from antenna_agent.hfss.farfield import sphere_options
+
+        if not (self.opened and self.design_selected and self.owned_session):
+            return {"ok": False, "errors": ["open a work copy before creating a setup"]}
+        self.setups["items"] = [
+            item for item in self.setups.get("items", []) if item.get("name") != setup_name
+        ] + [{"name": setup_name, "sweeps": {"items": [{"name": sweep_name}]}}]
+        self.setups["count"] = len(self.setups["items"])
+        result = {
+            "ok": True, "hfss_solved": False, "source_mode": "scripted", "synthetic": True,
+            "setup_name": setup_name, "sweep_name": sweep_name, **options,
+            "save_fields": save_fields, "save_rad_fields": save_rad_fields,
+        }
+        if infinite_sphere:
+            result["infinite_sphere"] = {"name": sphere_options(infinite_sphere)["name"], "created": True}
+        return result
+
+    def export_farfield(
+        self, *, setup_name: str | None = None, sweep_name: str | None = None,
+        sphere_name: str = "InfiniteSphere1", frequency_ghz: float | None = None,
+        principal_phi_deg: tuple[float, ...] = (0.0, 90.0),
+    ) -> dict[str, Any]:
+        from antenna_agent.hfss.farfield import synthetic_farfield
+
+        return synthetic_farfield(
+            source_mode="scripted", setup_name=setup_name, sweep_name=sweep_name,
+            sphere_name=sphere_name, frequency_ghz=frequency_ghz, principal_phi_deg=principal_phi_deg,
+        )
+
     def export_sparams(
         self,
         *,

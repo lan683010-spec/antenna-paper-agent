@@ -29,6 +29,7 @@ ALLOWED_OPS = frozenset(
         "cancel_solve_owned",
         "submit_analyze",
         "export_sparams",
+        "export_farfield",
         "build_project",
         "create_setup_and_sweep",
     }
@@ -46,6 +47,7 @@ _HEAVY_OPERATIONS = {
     "build_project",
     "submit_analyze",
     "export_sparams",
+    "export_farfield",
     "create_setup_and_sweep",
 }
 
@@ -283,12 +285,12 @@ def run_bridge(
     parsed: dict[str, Any] | None = None
     parse_error = None
     objects = _parse_json_objects(stdout)
+    responses = [obj for obj in objects if "_progress" not in obj]
     if operation == "build_project":
         worker_pid = getattr(proc, "worker_pid", None)
         aedt_pid = _build_aedt_pid(objects, worker_pid)
         base.update(worker_pid=worker_pid, aedt_pid=aedt_pid, pid=aedt_pid or worker_pid, retried=False)
-        final = [obj for obj in objects if obj.get("operation") == operation and "_progress" not in obj]
-        parsed = final[-1] if final else None
+        parsed = responses[-1] if responses else None
         if parsed is None:
             base.update(
                 status="failed", state="unknown", exit_code=proc.returncode,
@@ -298,7 +300,7 @@ def run_bridge(
             )
             return base
     elif stdout:
-        parsed = objects[-1] if objects else None
+        parsed = responses[-1] if responses else None
         if parsed is None:
             parse_error = "no_json_object"
     elif proc.returncode == 0:
@@ -342,8 +344,14 @@ def run_bridge(
                 "worker_exit_code": proc.returncode,
             },
             "crashed": proc.returncode not in (0, None) and parsed is None,
-            "hfss_solved": False,
-            "solve_authorized": False,
+            "hfss_solved": bool(
+                operation in {"submit_analyze", "query_solve_status"}
+                and verdict.get("business_ok") and parsed.get("hfss_solved") is True
+            ),
+            "solve_authorized": bool(
+                operation == "submit_analyze" and verdict.get("business_ok")
+                and payload.get("solve_authorized") is True
+            ),
         }
     )
     return base

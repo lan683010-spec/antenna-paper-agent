@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Sequence
+from typing import Any, Sequence
 
 from antenna_agent.optional_deps import require_sentence_transformers
 
@@ -13,6 +13,7 @@ DEFAULT_MODEL_ID = "intfloat/multilingual-e5-small"
 DEFAULT_DIMENSION = 384
 # Immutable commit verified in local cache / Hugging Face history for W01-R.
 PINNED_REVISION = "614241f622f53c4eeff9890bdc4f31cfecc418b3"
+_EMBEDDING_MODEL_CACHE: dict[tuple[str, str | None], Any] = {}
 
 
 @dataclass(frozen=True)
@@ -77,25 +78,28 @@ class LocalE5Embedder:
         if cache:
             kwargs["cache_folder"] = cache
         # Prefer offline cache when requested; do not silently drop revision.
-        try:
-            self._model = SentenceTransformer(
-                model_id,
-                local_files_only=bool(local_files_only),
-                **kwargs,
-            )
-        except TypeError as exc:
-            raise RuntimeError(
-                "SentenceTransformer API rejected revision/local_files_only arguments; "
-                "refusing to load an unpinned model snapshot. "
-                f"details: {exc}"
-            ) from exc
-        except Exception as exc:  # noqa: BLE001
-            raise RuntimeError(
-                f"failed to load embedding model {model_id}@{revision} "
-                f"(local_files_only={local_files_only}). "
-                "Use the verified cache under ANTENNA_AGENT_MODEL_CACHE / "
-                f"pinned commit {PINNED_REVISION}."
-            ) from exc
+        cache_key = (model_id, cache)
+        if cache_key not in _EMBEDDING_MODEL_CACHE:
+            try:
+                _EMBEDDING_MODEL_CACHE[cache_key] = SentenceTransformer(
+                    model_id,
+                    local_files_only=bool(local_files_only),
+                    **kwargs,
+                )
+            except TypeError as exc:
+                raise RuntimeError(
+                    "SentenceTransformer API rejected revision/local_files_only arguments; "
+                    "refusing to load an unpinned model snapshot. "
+                    f"details: {exc}"
+                ) from exc
+            except Exception as exc:  # noqa: BLE001
+                raise RuntimeError(
+                    f"failed to load embedding model {model_id}@{revision} "
+                    f"(local_files_only={local_files_only}). "
+                    "Use the verified cache under ANTENNA_AGENT_MODEL_CACHE / "
+                    f"pinned commit {PINNED_REVISION}."
+                ) from exc
+        self._model = _EMBEDDING_MODEL_CACHE[cache_key]
 
         if hasattr(self._model, "get_embedding_dimension"):
             dimension = int(self._model.get_embedding_dimension())

@@ -87,9 +87,9 @@ def default_two_search_script(*, final_evidence_id: str | None = None) -> list[d
                     "id": "call_kw_1",
                     "type": "function",
                     "function": {
-                        "name": "keyword_search",
+                        "name": "search",
                         "arguments": json.dumps(
-                            {"query": "length_demo", "top_k": 3}, ensure_ascii=False
+                            {"method": "keyword", "query": "length_demo", "top_k": 3}, ensure_ascii=False
                         ),
                     },
                 }
@@ -103,9 +103,9 @@ def default_two_search_script(*, final_evidence_id: str | None = None) -> list[d
                     "id": "call_kw_2",
                     "type": "function",
                     "function": {
-                        "name": "keyword_search",
+                        "name": "search",
                         "arguments": json.dumps(
-                            {"query": "port count prototype", "top_k": 3},
+                            {"method": "keyword", "query": "port count prototype", "top_k": 3},
                             ensure_ascii=False,
                         ),
                     },
@@ -126,9 +126,9 @@ def conflict_interrupt_script() -> list[dict[str, Any]]:
                     "id": "call_conflict_1",
                     "type": "function",
                     "function": {
-                        "name": "keyword_search",
+                        "name": "search",
                         "arguments": json.dumps(
-                            {"query": "length_demo conflict 0.85 0.90", "top_k": 5},
+                            {"method": "keyword", "query": "length_demo conflict 0.85 0.90", "top_k": 5},
                             ensure_ascii=False,
                         ),
                     },
@@ -148,9 +148,9 @@ def no_answer_script() -> list[dict[str, Any]]:
                     "id": "call_na_1",
                     "type": "function",
                     "function": {
-                        "name": "keyword_search",
+                        "name": "search",
                         "arguments": json.dumps(
-                            {"query": "nonexistent_quantity_zeta", "top_k": 3},
+                            {"method": "keyword", "query": "nonexistent_quantity_zeta", "top_k": 3},
                             ensure_ascii=False,
                         ),
                     },
@@ -253,9 +253,9 @@ def structured_proposal_script(
                     "id": "call_kw_prop",
                     "type": "function",
                     "function": {
-                        "name": "keyword_search",
+                        "name": "search",
                         "arguments": json.dumps(
-                            {"query": "arm_length feed_gap dipole", "top_k": 3},
+                            {"method": "keyword", "query": "arm_length feed_gap dipole", "top_k": 3},
                             ensure_ascii=False,
                         ),
                     },
@@ -295,9 +295,9 @@ def cross_case_arg_script() -> list[dict[str, Any]]:
                     "id": "call_xcase",
                     "type": "function",
                     "function": {
-                        "name": "keyword_search",
+                        "name": "search",
                         "arguments": json.dumps(
-                            {"query": "length_demo", "case_id": "other_case"},
+                            {"method": "keyword", "query": "length_demo", "case_id": "other_case"},
                             ensure_ascii=False,
                         ),
                     },
@@ -318,9 +318,9 @@ def vector_then_finish_script(*, query: str = "length_demo") -> list[dict[str, A
                     "id": "call_vec_1",
                     "type": "function",
                     "function": {
-                        "name": "vector_search",
+                        "name": "search",
                         "arguments": json.dumps(
-                            {"query": query, "top_k": 3}, ensure_ascii=False
+                            {"method": "vector", "query": query, "top_k": 3}, ensure_ascii=False
                         ),
                     },
                 }

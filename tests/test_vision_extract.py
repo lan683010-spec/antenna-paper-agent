@@ -87,6 +87,24 @@ def test_contract_valid_unknowns_are_not_zero(spec):
     assert spec["stackup"][0]["loss_tangent"] is None
 
 
+def test_raw_vision_tables_allow_mixed_units_without_relaxing_parameters(spec):
+    spec["raw_vision_tables"][0]["rows"].extend([
+        {"symbol": "R1", "value": 10, "unit": "kohm", "source_ref": "p1 Table I"},
+        {"symbol": "C1", "value": 2, "unit": "pF", "source_ref": "p1 Table I"},
+        {"symbol": "L1", "value": 3, "unit": "nH", "source_ref": "p1 Table I"},
+    ])
+    assert validate_modeling_spec(spec)["ok"] is True
+
+    spec["parameters"]["R1"] = {
+        "value": 10,
+        "unit": "kohm",
+        "description": "not a geometric length",
+        "provenance": "paper_explicit",
+        "source_ref": "p1 Table I",
+    }
+    assert validate_modeling_spec(spec)["ok"] is False
+
+
 @pytest.mark.parametrize("mutation", [
     lambda s: s.pop("target_metrics"),
     lambda s: s["target_metrics"].pop("array_size"),

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import socket
 import time
@@ -25,6 +26,15 @@ def _redact_text(text: str, secret: str | None) -> str:
     if not secret:
         return text
     return text.replace(secret, "<REDACTED_API_KEY>")
+
+
+# DeepSeek server-side built-in web tools (free tool-call fee since 2026-11-18,
+# billed by model tokens only). Injected only for provider="deepseek" when the
+# operator explicitly enables web search.
+DEEPSEEK_BUILTIN_WEB_TOOLS = [
+    {"type": "deepseek_web_search", "name": "deepseek_web_search"},
+    {"type": "deepseek_read_url", "name": "deepseek_read_url"},
+]
 
 
 def _sanitize_schema_node_for_gemini(node: Any) -> Any:
@@ -105,12 +115,14 @@ class DeepSeekClient:
         transport: Transport | None = None,
         api_key: str | None = None,
         token_meter: Any | None = None,
+        allow_web_search: bool = False,
     ) -> None:
         self.config = config
         self.transport = transport or UrllibTransport()
         self._api_key_override = api_key
         self._token_meter = token_meter
         self._token_budget_override = None
+        self.allow_web_search = bool(allow_web_search)
         self.request_count = 0
 
     def _api_key(self) -> str:
@@ -143,6 +155,7 @@ class DeepSeekClient:
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]] | None = None,
         tool_choice: Any = None,
+        enable_builtin_web_search: bool | None = None,
     ) -> dict[str, Any]:
         is_gemini = "generativelanguage.googleapis.com" in self.config.base_url.lower()
         model_id = self.config.model
@@ -155,7 +168,27 @@ class DeepSeekClient:
         }
         if self.config.provider == "deepseek":
             body["thinking"] = {"type": "disabled"}
-        if tools is not None:
+        use_web = (
+            self.allow_web_search
+            if enable_builtin_web_search is None
+            else bool(enable_builtin_web_search)
+        )
+        if use_web and self.config.provider == "deepseek" and not is_gemini:
+            # Merge into a NEW list; never mutate the caller's tools list.
+            merged: list[dict[str, Any]] = list(tools or [])
+            seen: set[tuple[Any, Any]] = set()
+            for item in merged:
+                if isinstance(item, dict):
+                    fn = item.get("function")
+                    fn_name = fn.get("name") if isinstance(fn, dict) else None
+                    seen.add((item.get("type"), fn_name or item.get("name")))
+            for builtin in DEEPSEEK_BUILTIN_WEB_TOOLS:
+                key = (builtin["type"], builtin["name"])
+                if key not in seen:
+                    merged.append(dict(builtin))
+                    seen.add(key)
+            body["tools"] = merged
+        elif tools is not None:
             body["tools"] = _sanitize_tools_for_gemini(tools) if is_gemini else tools
         if tool_choice is not None:
             body["tool_choice"] = tool_choice
@@ -319,6 +352,16 @@ class DeepSeekClient:
                     break
                 time.sleep(min(0.05 * attempts, 0.2))
                 continue
+            except (http.client.RemoteDisconnected, ConnectionResetError) as exc:
+                usage_unknown_history = True
+                last_error = LLMHTTPError(
+                    _redact_text(f"transport failure: {type(exc).__name__}", secret),
+                    http_attempts=attempts,
+                )
+                if attempts >= max_attempts:
+                    break
+                time.sleep(min(0.05 * attempts, 0.2))
+                continue
             except urllib.error.URLError as exc:
                 reason = getattr(exc, "reason", exc)
                 if isinstance(reason, (TimeoutError, socket.timeout)):
@@ -331,6 +374,16 @@ class DeepSeekClient:
                     )
                     if not retry_timeouts or attempts >= max_attempts:
                         break
+                    continue
+                if isinstance(reason, (http.client.RemoteDisconnected, ConnectionResetError)):
+                    usage_unknown_history = True
+                    last_error = LLMHTTPError(
+                        _redact_text(f"transport failure: {type(reason).__name__}", secret),
+                        http_attempts=attempts,
+                    )
+                    if attempts >= max_attempts:
+                        break
+                    time.sleep(min(0.05 * attempts, 0.2))
                     continue
                 raise LLMHTTPError(
                     _redact_text(f"transport error: {type(exc).__name__}", secret),
@@ -352,7 +405,7 @@ class DeepSeekClient:
             if resp.status_code in {429, 503, 502}:
                 last_error = (
                     LLMRateLimitError(
-                        "DeepSeek rate limited or temporarily unavailable",
+                        f"{self.config.provider} rate limited or temporarily unavailable",
                         http_attempts=attempts,
                     )
                     if resp.status_code == 429

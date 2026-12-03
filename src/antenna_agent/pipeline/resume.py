@@ -105,19 +105,25 @@ def ledger_rel(case_id: str, run_id: str) -> str:
     return f"reports/development/pipeline/{case_id}/{run_id}_stages.json"
 
 
-def _missing_stage_artifact(workspace: Path, result: dict[str, Any]) -> str | None:
-    """Refuse reuse when a recorded output path is no longer on disk."""
-    for key in ("evidence_rel", "proposal_rel", "experiment_plan"):
-        raw = result.get(key)
-        if not isinstance(raw, str) or not raw.strip():
-            continue
+def _stage_artifact_paths(result: dict[str, Any]) -> list[str]:
+    paths = [result.get(key) for key in ("evidence_rel", "proposal_rel", "experiment_plan", "plan_rel", "output_rel")]
+    nested = result.get("result") or {}
+    paths.append(nested.get("output_rel"))
+    reopen = result.get("reopen_evidence") or nested.get("reopen_evidence") or {}
+    if isinstance(reopen, dict):
+        paths.append(reopen.get("rel"))
+    paths.extend(result.get("artifact_rels") or [])
+    return list(dict.fromkeys(path for path in paths if isinstance(path, str) and path))
+
+
+def _artifact_hashes(workspace: Path, result: dict[str, Any]) -> dict[str, str | None]:
+    hashes = {}
+    for rel in _stage_artifact_paths(result):
         try:
-            path = resolve_under_workspace(workspace, raw)
-        except PathSafetyError:
-            return key
-        if not path.is_file():
-            return key
-    return None
+            hashes[rel] = sha256_file(resolve_under_workspace(workspace, rel))
+        except (OSError, PathSafetyError):
+            hashes[rel] = None
+    return hashes
 
 
 def _stage_slice(cfg: dict[str, Any], stage: str) -> dict[str, Any]:
@@ -218,9 +224,11 @@ class ResumeLedger:
         elif entry.get("fingerprint") != fp:
             reason = "input_fingerprint_changed"
         else:
-            missing = _missing_stage_artifact(self.workspace, entry.get("stage_result") or {})
-            if missing:
+            current = _artifact_hashes(self.workspace, previous_result)
+            if None in current.values():
                 reason = "artifact_missing"
+            elif "artifact_hashes" in entry and entry["artifact_hashes"] != current:
+                reason = "artifact_changed"
         if reason is None:
             self.reused.append(stage)
             self.prev = fp
@@ -250,6 +258,7 @@ class ResumeLedger:
             "fingerprint": fp,
             "finished_at": _now(),
             "stage_result": _json_safe(result),
+            "artifact_hashes": _artifact_hashes(self.workspace, result),
         }
         self.prev = fp
 

@@ -23,6 +23,8 @@ def test_cross_process_disable_invalidates_retrieval(make_workspace):
     code = f"""
 from pathlib import Path
 from antenna_agent.knowledge.manage import disable_source
+from antenna_agent.security.approval import ApprovalGrant, set_approval_grant
+set_approval_grant(ApprovalGrant.for_test("mutate_registry", "reports/development/knowledge/registry.json", only_when_mode_off=True))
 disable_source(Path(r"{ws}"), "hfss.2026_1.ports")
 print("disabled")
 """

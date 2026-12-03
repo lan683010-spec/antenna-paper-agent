@@ -6,25 +6,10 @@ import math
 from pathlib import Path
 from typing import Any
 
+from antenna_agent.hfss.owned_process import finish_owned_process, process_create_time
+
 
 PORT_TYPES = {"Lumped Port", "Wave Port", "Floquet Port", "Terminal", "Circuit Port"}
-
-
-def clear_stale_aedt_semaphores(project_path: str | Path) -> list[str]:
-    """Remove leftover *.semaphore next to a .aedt that block OpenProject after unclean exits."""
-    removed: list[str] = []
-    root = Path(project_path)
-    candidates = [root.parent / f"{root.name}results", root.with_suffix(".aedtresults")]
-    for folder in candidates:
-        if not folder.is_dir():
-            continue
-        for sem in folder.rglob("*.semaphore"):
-            try:
-                sem.unlink(missing_ok=True)
-                removed.append(str(sem))
-            except OSError:
-                continue
-    return removed
 
 
 def _sparam_v1_to_s11_series(data: dict[str, Any]) -> dict[str, Any]:
@@ -47,6 +32,58 @@ def _sparam_v1_to_s11_series(data: dict[str, Any]) -> dict[str, Any]:
         out["frequencies_ghz"] = freqs_ghz
         out["s11_db"] = s11_db
     return out
+
+
+_HFSS_PLAYBOOK_RULES: tuple[tuple[tuple[str, ...], str, str], ...] = (
+    (
+        ("intersect", "overlap", "material override", "collision"),
+        "hfss.2026_1.local_playbooks#conformal_via_subtract",
+        "AEDT 2026.1 defaults Material Override OFF: drill dielectric layers with metal bodies via modeler.subtract(blank_list=[dielectric], tool_list=[via], keep_originals=True).",
+    ),
+    (
+        ("wave port", "waveport", "pec cap", "renorm", "port mode"),
+        "hfss.2026_1.local_playbooks#wave_port_renorm_and_cap",
+        "Internal wave ports require a backing PEC cap (create_pec_cap=True); set per-mode renormalization at Modes.Mode1.RenormImp=50ohm.",
+    ),
+    (
+        ("floquet", "primary", "secondary", "master", "slave", "boundary pair"),
+        "hfss.2026_1.local_playbooks#primary_secondary_floquet",
+        "Ensure Primary/Secondary U-V lattice vectors are co-directional and exact translations, and place Floquet port >= lambda0/4 above the aperture.",
+    ),
+    (
+        ("lumped port", "integration line", "terminal"),
+        "hfss.2026_1.technical_manual_core#lumped_port",
+        "Lumped ports require an explicit integration line bridging ground/reference to signal conductor across a gap < lambda/10.",
+    ),
+    (
+        ("radiation", "pml", "airbox", "absorbing"),
+        "hfss.2026_1.technical_manual_core#radiation_boundary",
+        "Keep radiation boundary faces at least lambda0/4 from all radiating surfaces at the lowest operating frequency (or use PML/FE-BI).",
+    ),
+    (
+        ("converg", "delta s", "adaptive", "mesh"),
+        "hfss.2026_1.technical_manual_core#adaptive_meshing",
+        "Check solution frequency (set near upper band edge or enable Multi-Frequency Adaptive Meshing) and verify port modes / sliver geometry.",
+    ),
+)
+
+
+def _playbook_hints_for_validation_errors(val_errors: list[str]) -> list[dict[str, str]]:
+    """Map HFSS validate_full_design() error strings to local-verified playbook hints."""
+    joined = " ".join(str(e or "") for e in (val_errors or [])).lower()
+    if not joined:
+        return []
+    hints: list[dict[str, str]] = []
+    for needles, card_ref, fix in _HFSS_PLAYBOOK_RULES:
+        if any(n in joined for n in needles):
+            hints.append(
+                {
+                    "card_ref": card_ref,
+                    "fix": fix,
+                    "evidence_kind": "local_verified",
+                }
+            )
+    return hints
 
 
 def _sweep_flags(frequencies: list[float], sweep: str) -> dict[str, Any]:
@@ -277,6 +314,7 @@ class LivePyaedtBackend:
         student_version: bool = False,
         new_desktop: bool = True,
         path_alias: dict[str, Any] | None = None,
+        workspace: Path | None = None,
         injected_hfss: Any | None = None,
         injected_desktop: Any | None = None,
         injected_pid: int | None = None,
@@ -284,11 +322,14 @@ class LivePyaedtBackend:
         self.aedt_version = aedt_version
         self.expected_executable = expected_executable
         self.student_version = student_version
+        self.workspace = workspace
+        self._opened_work_copy: Path | None = None
         self.new_desktop = new_desktop
         self.path_alias = path_alias
         self._desktop = injected_desktop
         self._hfss = injected_hfss
         self._owned = injected_hfss is not None
+        self._create_time = None
         self._pid: int | None = injected_pid if injected_hfss is not None else None
         self._injected = injected_hfss is not None
         self._stages: dict[str, Any] = {
@@ -300,6 +341,14 @@ class LivePyaedtBackend:
 
     def has_owned_resources(self) -> bool:
         return bool(self._owned and self._desktop is not None)
+
+    def verify_mutation_target(self) -> None:
+        if self.workspace is not None:
+            from antenna_agent.hfss.copy_guard import verify_owned_work_copy
+
+            if self._opened_work_copy is None:
+                raise ValueError("no owned project open for mutation")
+            verify_owned_work_copy(self.workspace, self._opened_work_copy)
 
     def session_stages(self) -> dict[str, Any]:
         return dict(self._stages)
@@ -334,12 +383,14 @@ class LivePyaedtBackend:
         self._stages["desktop"] = "created"
         pid = int(desktop.aedt_process_id)
         self._pid = pid
+        self._create_time = process_create_time(pid)
         actual = str(desktop.odesktop.GetVersion())
         executable = str(psutil.Process(pid).exe())
         owned = bool(desktop.launched_by_pyaedt) and pid not in baseline
         self._owned = owned
         self._stages["ownership"] = "owned" if owned else "foreign_or_unknown"
         self._stages["pid"] = pid
+        self._stages["create_time"] = self._create_time
         self._stages["executable"] = executable
         if not owned or actual.split(".")[:2] != self.aedt_version.split(".")[:2]:
             raise RuntimeError("unowned session or AEDT version mismatch; refuse open")
@@ -348,11 +399,9 @@ class LivePyaedtBackend:
 
         # HFSS project paths must be ASCII; design names may be Chinese.
         api_work_copy = aedt_api_path(Path(work_copy), self.path_alias)
-        # Stale *.semaphore after kill/timeout makes OpenProject hang indefinitely.
-        clear_stale_aedt_semaphores(api_work_copy)
-        clear_stale_aedt_semaphores(work_copy)
         project = desktop.odesktop.OpenProject(api_work_copy)
         self._stages["project"] = "opened"
+        self._opened_work_copy = Path(work_copy)
         self._stages["project_file"] = api_work_copy
         self._stages["project_file_logical"] = str(work_copy)
         names = list(desktop.design_list(project.GetName()))
@@ -624,6 +673,9 @@ class LivePyaedtBackend:
         max_passes: int = 10,
         max_delta_s: float = 0.02,
         sweep_type: str = "Discrete",
+        save_fields: bool = False,
+        save_rad_fields: bool = False,
+        infinite_sphere: dict[str, Any] | bool = False,
     ) -> dict[str, Any]:
         """Create a driven-modal setup + frequency sweep on an owned open design.
 
@@ -638,6 +690,7 @@ class LivePyaedtBackend:
                 "errors": ["no owned HFSS session; open work copy first"],
             }
         try:
+            self.verify_mutation_target()
             fmin = float(fmin_ghz)
             fmax = float(fmax_ghz)
             n = int(count)
@@ -649,15 +702,9 @@ class LivePyaedtBackend:
                 }
             sol = float(solution_freq_ghz) if solution_freq_ghz is not None else (fmin + fmax) / 2.0
             # Remove existing setup with same name if present (owned project only).
-            try:
-                existing = [s for s in list(self._hfss.setups or []) if getattr(s, "name", None) == setup_name]
-                for s in existing:
-                    try:
-                        s.delete()
-                    except Exception:  # noqa: BLE001
-                        pass
-            except Exception:  # noqa: BLE001
-                pass
+            for existing in self._hfss.setups or []:
+                if existing.name == setup_name and existing.delete() is False:
+                    raise RuntimeError(f"failed to delete existing setup {setup_name}")
             setup = self._hfss.create_setup(name=setup_name)
             if setup is False or setup is None:
                 return {
@@ -670,18 +717,34 @@ class LivePyaedtBackend:
                 "MaximumPasses": int(max_passes),
                 "MaxDeltaS": float(max_delta_s),
             }
-            try:
-                setup.props.update(props)
-                setup.update()
-            except Exception:  # noqa: BLE001
-                # Some PyAEDT builds prefer create_setup(kwargs) only; continue to sweep.
-                pass
+            if setup.props.update(props) is False or setup.update() is False:
+                raise RuntimeError(f"setup property update failed for {setup_name}")
+            # BinaryTreeNode.properties reads the current AEDT object tree.
+            # get_setup().props in PyAEDT 1.8 can still be the cached edit buffer.
+            reader = getattr(self._hfss, "get_setup", None)
+            current = reader(setup_name) if callable(reader) else setup
+            actual = getattr(current, "properties", None)
+            if actual is None:
+                actual = current.props
+            aliases = {
+                "Frequency": ("Frequency", "Solution Freq", "Solution Frequency"),
+                "MaximumPasses": ("MaximumPasses", "Maximum Passes", "Maximum Number of Passes"),
+                "MaxDeltaS": ("MaxDeltaS", "Max Delta S", "Maximum Delta S"),
+            }
+            for key, expected in props.items():
+                observed = next((actual[name] for name in aliases[key] if name in actual), None)
+                if key == "Frequency":
+                    import re
 
-            type_order: list[str] = []
-            for candidate in (sweep_type, "Discrete", "Fast", "Interpolating"):
-                if candidate and candidate not in type_order:
-                    type_order.append(str(candidate))
+                    match = re.fullmatch(r"([+\-\d.eE]+)\s*(Hz|kHz|MHz|GHz)", str(observed).strip(), re.I)
+                    scales = {"hz": 1e-9, "khz": 1e-6, "mhz": 1e-3, "ghz": 1.0}
+                    matches = match and math.isclose(float(match[1]) * scales[match[2].lower()], sol)
+                else:
+                    matches = observed is not None and float(observed) == expected
+                if not matches:
+                    raise RuntimeError(f"setup readback mismatch for {key}: {observed!r} vs {expected!r}")
 
+            type_order = [sweep_type]
             sweep = None
             used_type = sweep_type
             attempt_errors: list[str] = []
@@ -697,12 +760,13 @@ class LivePyaedtBackend:
                             stop_frequency=fmax,
                             num_of_freq_points=n,
                             name=sweep_name,
-                            save_fields=False,
-                            save_rad_fields=False,
+                            save_fields=save_fields,
+                            save_rad_fields=save_rad_fields,
                             sweep_type=st,
                         )
                     except TypeError:
-                        # Positional form must keep unit as the second argument.
+                        # Keep the unit in its positional slot. An older SDK that
+                        # rejects field flags must not silently discard enabled fields.
                         try:
                             sweep = create_linear(
                                 setup_name,
@@ -712,6 +776,8 @@ class LivePyaedtBackend:
                                 n,
                                 name=sweep_name,
                                 sweep_type=st,
+                                **({"save_fields": save_fields, "save_rad_fields": save_rad_fields}
+                                   if save_fields or save_rad_fields else {}),
                             )
                         except Exception as exc:  # noqa: BLE001
                             attempt_errors.append(
@@ -759,6 +825,8 @@ class LivePyaedtBackend:
                         )
                         for kwargs in kw_attempts:
                             try:
+                                if save_fields or save_rad_fields:
+                                    kwargs.update(save_fields=save_fields, save_rad_fields=save_rad_fields)
                                 sweep = create_sweep(**kwargs)
                             except TypeError:
                                 continue
@@ -787,11 +855,28 @@ class LivePyaedtBackend:
                     "errors": attempt_errors
                     or ["frequency sweep creation returned False/None"],
                 }
+            sphere_detail = {}
+            if infinite_sphere:
+                from antenna_agent.hfss.farfield import sphere_options
+
+                sphere_kwargs = sphere_options(infinite_sphere)
+                sphere = self._hfss.insert_infinite_sphere(**sphere_kwargs)
+                if sphere is False or sphere is None:
+                    return {
+                        "ok": False, "hfss_solved": False, "setup_name": setup_name,
+                        "errors": ["insert_infinite_sphere returned False/None"],
+                    }
+                sphere_detail["infinite_sphere"] = {
+                    "name": getattr(sphere, "name", None) or sphere_kwargs["name"], "created": True,
+                }
             return {
                 "ok": True,
                 "hfss_solved": False,
                 "setup_name": setup_name,
                 "sweep_name": sweep_name,
+                "save_fields": save_fields,
+                "save_rad_fields": save_rad_fields,
+                **sphere_detail,
                 "fmin_ghz": fmin,
                 "fmax_ghz": fmax,
                 "count": n,
@@ -826,6 +911,7 @@ class LivePyaedtBackend:
                 "hfss_solved": False,
                 "errors": ["no owned HFSS session; open work copy first"],
             }
+        self.verify_mutation_target()
         if deadline_unix is not None and time.time() > float(deadline_unix):
             return {
                 "ok": False,
@@ -1003,7 +1089,8 @@ class LivePyaedtBackend:
                             val_errors.extend(str(e) for e in verrs[:20])
                 except Exception:  # noqa: BLE001
                     pass
-                return {
+                playbook_hints = _playbook_hints_for_validation_errors(val_errors)
+                out_fail: dict[str, Any] = {
                     "ok": False,
                     "analyze_called": True,
                     "state": "failed",
@@ -1012,6 +1099,9 @@ class LivePyaedtBackend:
                     "errors": val_errors,
                     "analyze_kwargs": analyze_kwargs,
                 }
+                if playbook_hints:
+                    out_fail["playbook_hints"] = playbook_hints
+                return out_fail
             def _setup_is_solved() -> bool:
                 try:
                     flag = getattr(setup, "is_solved", None)
@@ -1146,6 +1236,27 @@ class LivePyaedtBackend:
             "errors": errors,
         }
 
+    def export_farfield(
+        self, *, setup_name: str | None = None, sweep_name: str | None = None,
+        sphere_name: str = "InfiniteSphere1", frequency_ghz: float | None = None,
+        principal_phi_deg: tuple[float, ...] = (0.0, 90.0),
+    ) -> dict[str, Any]:
+        from antenna_agent.hfss.farfield import read_farfield
+
+        if self._hfss is None or not self._owned:
+            return {"ok": False, "source_mode": "live", "errors": ["no owned HFSS session for export"]}
+        setup = setup_name or "Setup1"
+        sweep = sweep_name or "LastAdaptive"
+        setup_sweep = f"{setup} : {sweep}"
+        return {
+            **read_farfield(
+                self._hfss.post.get_solution_data, setup_sweep_name=setup_sweep,
+                sphere_name=sphere_name, frequency_ghz=frequency_ghz, principal_phi_deg=principal_phi_deg,
+            ),
+            "source_mode": "live", "setup_name": setup, "sweep_name": sweep,
+            "sphere_name": sphere_name, "setup_sweep_name": setup_sweep,
+        }
+
     def export_sparams(
         self,
         *,
@@ -1161,8 +1272,11 @@ class LivePyaedtBackend:
                 "errors": ["no owned HFSS session for export"],
                 "source_mode": "live",
             }
+        temp_dir = None
         try:
+            import shutil
             import tempfile
+            from uuid import uuid4
 
             from antenna_agent.metrics.touchstone import import_touchstone_ri
 
@@ -1174,10 +1288,6 @@ class LivePyaedtBackend:
             for name in (sweep_name, "Sweep1", "LastAdaptive"):
                 if name and str(name).strip() and str(name).strip() not in sweep_candidates:
                     sweep_candidates.append(str(name).strip())
-
-            # ASCII temp path (C:/Users/...); Chinese work_copy must not be used as export target.
-            tmp_root = Path(tempfile.mkdtemp(prefix="aa_export_"))
-            export_path = str(tmp_root / "export.s1p")
 
             attempt_errors: list[str] = []
 
@@ -1200,6 +1310,22 @@ class LivePyaedtBackend:
             touchstone_ok = False
             used_sweep: str | None = None
             if hasattr(self._hfss, "export_touchstone"):
+                from antenna_agent.hfss.solver_paths import aedt_api_path
+
+                parent = self._opened_work_copy.parent if self._opened_work_copy else self.workspace
+                if parent is None and self.path_alias:
+                    parent = Path(self.path_alias["from"])
+                if parent is None and self._injected:
+                    # Standalone SDK doubles have no project. Their temp workspace
+                    # still passes the same ASCII path validation as a live copy.
+                    parent = Path(tempfile.gettempdir())
+                if parent is None:
+                    raise ValueError("missing solver workspace for Touchstone export")
+                directory = aedt_api_path(parent.absolute(), self.path_alias)
+                candidate = Path(directory) / f"aa_export_{uuid4().hex}"
+                candidate.mkdir()
+                temp_dir = candidate
+                export_path = str(temp_dir / "export.s1p")
                 fn = self._hfss.export_touchstone
                 for sweep in sweep_candidates:
                     try:
@@ -1281,6 +1407,10 @@ class LivePyaedtBackend:
                 "source_mode": "live",
             }
 
+        finally:
+            if temp_dir is not None:
+                shutil.rmtree(temp_dir)
+
     def cancel_analyze(self, *, external_job_id: str | None) -> dict[str, Any]:
         if not self._owned or self._hfss is None:
             return {
@@ -1322,13 +1452,9 @@ class LivePyaedtBackend:
             }
 
     def close_owned(self) -> dict[str, Any]:
-        import psutil
-
         errors: list[str] = []
         closed = None
         released = None
-        exited: bool | None = None
-        terminated = False
         if not self._owned:
             return {
                 "status": "refused",
@@ -1349,53 +1475,19 @@ class LivePyaedtBackend:
                 )
         except Exception as exc:  # noqa: BLE001
             errors.append(f"release {type(exc).__name__}: {exc}")
-        try:
-            if self._pid is not None:
-                if psutil.pid_exists(self._pid):
-                    proc = psutil.Process(self._pid)
-                    # Prefer a short graceful wait; long 180s stalls burn batch time.
-                    try:
-                        proc.wait(timeout=45)
-                    except psutil.TimeoutExpired:
-                        # Owned session only: force-kill lingering ansysedt after release.
-                        try:
-                            proc.terminate()
-                            proc.wait(timeout=15)
-                            terminated = True
-                        except Exception as kill_exc:  # noqa: BLE001
-                            try:
-                                proc.kill()
-                                proc.wait(timeout=10)
-                                terminated = True
-                            except Exception as kill2:  # noqa: BLE001
-                                errors.append(
-                                    f"wait_exit TimeoutExpired then kill failed: "
-                                    f"{type(kill_exc).__name__}/{type(kill2).__name__}"
-                                )
-                exited = not psutil.pid_exists(self._pid)
-            else:
-                exited = None
-                errors.append("owned pid unknown; cannot confirm AEDT exit")
-        except Exception as exc:  # noqa: BLE001
-            errors.append(f"wait_exit {type(exc).__name__}: {exc}")
-            exited = None
+        process = finish_owned_process(self._pid, self._create_time)
+        if process.get("error"):
+            errors.append(process["error"])
         self._hfss = None
         self._desktop = None
-        # Termination after a hung release is still a successful owned close.
-        fatal = [e for e in errors if not e.startswith("wait_exit TimeoutExpired")]
-        ok = (
-            released is not False
-            and closed is not False
-            and (exited is not False)
-            and not fatal
+        self._owned = False
+        status = "reconcile_required" if process["reconcile_required"] else (
+            "failed" if errors or closed is False or released is False else "succeeded"
         )
         return {
-            "status": "succeeded" if ok else "failed",
+            "status": status,
+            **process,
             "project_closed": closed,
             "closed_owned_session": True,
-            "process_exited": exited,
-            "terminated_after_timeout": terminated,
-            "pid": self._pid,
             "errors": errors,
-            "note": "owned ansysedt force-terminated after 45s if release_desktop hung",
         }

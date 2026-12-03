@@ -404,6 +404,9 @@ def _stage_modeling(
         from antenna_agent.modeling.plan import validate_modeling_plan
         from antenna_agent.pipeline.proposal import apply_dimension_parameters_to_modeling_plan
 
+        from antenna_agent.modeling.dispatcher import build_plan_from_spec
+        from antenna_agent.modeling.patch import FROZEN_PATCH_CASES
+
         plan: dict[str, Any] | None = None
         plan_source = None
         # Prefer explicit modeling plan (non-synth constrained path).
@@ -429,7 +432,12 @@ def _stage_modeling(
                 evidence_stage and evidence_stage.get("ok")
             ):
                 return {"ok": False, "error": "modeling requires verified evidence stage"}
-        elif _is_synth_case(case_id):
+        elif "antenna_recipe" in cfg or cfg.get("schema_version") == "antenna_recipe_v1":
+            plan = build_plan_from_spec({**cfg, "case_id": case_id})
+            if plan.get("case_id") != case_id:
+                return {"ok": False, "error": "recipe case_id differs from pipeline case"}
+            plan_source = "antenna_recipe_v1"
+        elif _is_synth_case(case_id) and not cfg.get("build_partial_patch"):
             from antenna_agent.modeling.dipole import (
                 build_center_fed_dipole_plan,
                 load_dipole_config,
@@ -445,7 +453,8 @@ def _stage_modeling(
             plan = build_center_fed_dipole_plan(config)
             plan_source = str(cfg_rel)
         elif (
-            cfg.get("build_partial_patch")
+            case_id in FROZEN_PATCH_CASES
+            and cfg.get("build_partial_patch")
             and cfg.get("acknowledge_partial_patch") is True
             and str(cfg.get("family_id") or "") == "microstrip_probe_fed_patch"
         ):
@@ -476,15 +485,15 @@ def _stage_modeling(
                 }
             plan_source = "build_partial_patch"
         else:
-            return {
-                "ok": False,
-                "error": (
-                    "non-synthetic modeling requires modeling_plan_rel "
-                    "(refuse silent EngineeringDemo/dipole defaults)"
-                ),
-            }
+            plan = build_plan_from_spec({"case_id": case_id})
+            plan_source = "antenna_recipe_v1"
 
-        assert plan is not None
+        if plan.get("family_id") == "microstrip_probe_fed_patch" and case_id not in FROZEN_PATCH_CASES:
+            plan = build_plan_from_spec({"case_id": case_id})
+        if plan.get("status") == "needs_evidence":
+            return {"ok": False, "status": "needs_evidence", "operations": [], "paper_exact": False,
+                    "geometry_created": False, "missing": plan["missing"],
+                    "error": "modeling_plan_rel or a complete antenna_recipe_v1 is required"}
         dim_params = cfg.get("proposal_dimension_parameters")
         if isinstance(dim_params, dict) and dim_params:
             plan = apply_dimension_parameters_to_modeling_plan(plan, dim_params)
@@ -509,9 +518,9 @@ def _stage_modeling(
             f"reports/development/modeling/{case_id}/pipeline_build.aedt"
         )
         dry_run = bool(cfg.get("modeling_dry_run", True))
-        if cfg.get("build_via_bridge"):
-            bridge_python = str(cfg.get("bridge_python") or "").strip()
-            interpreter = Path(bridge_python).expanduser().resolve() if bridge_python else None
+        if cfg.get("build_via_bridge") or use_live_build:
+            bridge_python = str(cfg.get("bridge_python") or cfg.get("hfss_interpreter") or "").strip()
+            interpreter = (workspace / Path(bridge_python).expanduser()).resolve() if bridge_python else None
             if interpreter is None or not interpreter.is_file():
                 return {
                     "ok": False,
@@ -543,6 +552,7 @@ def _stage_modeling(
                 project_rel=str(output_rel),
                 design_name=str(plan.get("design_name") or ""),
                 backend_mode=bridge_mode,
+                enforce_approval=bridge_mode == "live",
                 aedt_version=str(cfg["aedt_version"]) if cfg.get("aedt_version") else None,
                 expected_executable=str(
                     cfg.get("expected_aedt_executable") or cfg.get("aedt_executable") or ""
@@ -555,31 +565,6 @@ def _stage_modeling(
                 deadline_unix=cfg.get("deadline_unix"),
             )
             backend_label = "bridge"
-        elif use_live_build:
-            from antenna_agent.hfss.live_build import LiveBuildBackend
-
-            aedt_version = cfg.get("aedt_version")
-            expected_exe = cfg.get("expected_aedt_executable") or cfg.get(
-                "aedt_executable"
-            )
-            if not aedt_version or not expected_exe:
-                return {
-                    "ok": False,
-                    "error": (
-                        "live build requires aedt_version and "
-                        "expected_aedt_executable; refuse silent defaults"
-                    ),
-                }
-            build_backend = LiveBuildBackend(
-                aedt_version=str(aedt_version),
-                expected_executable=str(expected_exe),
-                student_version=bool(cfg.get("student_version", False)),
-                non_graphical=bool(cfg.get("non_graphical", True)),
-                path_alias=cfg.get("path_alias"),
-            )
-            backend_label = "live_build"
-            # Live geometry writes are never dry_run.
-            dry_run = False
 
         result = execute_modeling_plan(
             plan,
@@ -598,6 +583,7 @@ def _stage_modeling(
                 k: result.get(k)
                 for k in ("ok", "output_rel", "errors", "dry_run", "reopen_evidence")
             },
+            "artifact_rels": [result["output_rel"]] if result.get("output_rel") else [],
             "geometry_created": bool(result.get("geometry_created")),
             "hfss_solved": False,
             "plan_source": plan_source,

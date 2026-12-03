@@ -147,6 +147,7 @@ def snapshots_compatible(stored: dict[str, Any] | None, current: dict[str, Any] 
         return True
     if not current:
         return False
+    list_keys = {"allowed_libraries", "allowed_private_sources"}
     keys = (
         "allow_shared",
         "allowed_libraries",
@@ -156,11 +157,16 @@ def snapshots_compatible(stored: dict[str, Any] | None, current: dict[str, Any] 
         "case_id",
     )
     for key in keys:
+        if key not in stored and key in {"allow_shared", "case_id"}:
+            continue
         left = stored.get(key)
         right = current.get(key)
-        if isinstance(left, list):
+        if key in list_keys:
+            left = sorted(left or [])
+            right = sorted(right or [])
+        elif isinstance(left, list):
             left = sorted(left)
-        if isinstance(right, list):
+        if isinstance(right, list) and key not in list_keys:
             right = sorted(right)
         if left != right:
             return False

@@ -58,6 +58,9 @@ def test_b3a_production_path_sdk_stub_submit_query_export(tmp_path, monkeypatch)
     monkeypatch.setenv("ANTENNA_AGENT_HFSS_JOB_DIR", str(tmp_path / "jobs"))
     work = tmp_path / "owned.aedt"
     work.write_bytes(b"$begin 'AnsoftProject'\n" + b"x" * 100)
+    from antenna_agent.hfss.copy_guard import record_owned_work_copy
+
+    record_owned_work_copy(tmp_path, work)
 
     calls: list[str] = []
 

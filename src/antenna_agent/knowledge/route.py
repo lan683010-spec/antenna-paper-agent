@@ -8,7 +8,7 @@ from typing import Any
 
 from antenna_agent.knowledge.manage import load_visible_corpus
 from antenna_agent.knowledge.policy import KnowledgeAccessPolicy, effective_shared_libraries
-from antenna_agent.knowledge.schema import ROLE_TO_EVIDENCE
+from antenna_agent.knowledge.schema import ROLE_TO_EVIDENCE, SOFTWARE_BOUND_ROLES
 from antenna_agent.rag.keyword import query_terms, tokenize
 
 # Chinese question terms → English retrieval anchors for official/sample docs.
@@ -39,12 +39,204 @@ _CN_EXPAND: dict[str, tuple[str, ...]] = {
     "极化": ("polarization", "cross-pol"),
     "回波损耗": ("return", "loss"),
     "网格": ("mesh",),
+    # --- 磁电偶极子 / 馈电结构 ---
+    "磁电偶极子": ("me", "dipole", "magneto-electric", "magnetoelectric"),
+    "磁电": ("magneto-electric", "me", "dipole"),
+    "电偶极子": ("electric", "dipole"),
+    "双模": ("dual-mode", "dual", "mode"),
+    "L形探针": ("l-shaped", "probe", "feed"),
+    "L型探针": ("l-shaped", "probe", "feed"),
+    "探针": ("probe", "feed"),
+    "馈电": ("feed", "feeding", "probe"),
+    "馈电网络": ("feed", "network", "feeding"),
+    "巴伦": ("balun",),
+    # --- 阵列 / 扫描盲点 ---
+    "扫描盲点": ("scan", "blindness", "blind", "spot"),
+    "盲点": ("blind", "spot", "scan", "blindness"),
+    "色散方程": ("dispersion", "equation", "guided", "wave", "beta"),
+    "色散": ("dispersion", "guided", "wave"),
+    "导波": ("guided", "wave", "surface", "wave"),
+    "表面波": ("surface", "wave"),
+    "互耦": ("mutual", "coupling"),
+    "耦合": ("coupling", "mutual"),
+    "去耦": ("decoupling", "isolation"),
+    "隔离度": ("isolation", "coupling"),
+    "扫描角": ("scan", "angle"),
+    "相控阵": ("phased", "array"),
+    "子阵": ("subarray",),
+    "阵元": ("element", "array"),
+    "单元间距": ("element", "spacing", "pitch"),
+    "周期边界": ("periodic", "boundary", "primary", "secondary", "master", "slave", "floquet"),
+    "主从边界": ("master", "slave", "primary", "secondary", "periodic", "boundary"),
+    "主边界": ("primary", "master", "periodic", "boundary"),
+    "从边界": ("secondary", "slave", "periodic", "boundary"),
+    "周期": ("period", "periodic", "unit", "cell"),
+    "Floquet": ("floquet", "port", "periodic"),
+    "floquet": ("floquet", "port", "periodic"),
+    # --- 匹配 / 馈电 / 端口 ---
+    "同轴": ("coaxial", "coax", "feed"),
+    "同轴线": ("coaxial", "coax", "transmission", "line"),
+    "特性阻抗": ("characteristic", "impedance", "z0"),
+    "阻抗匹配": ("impedance", "matching", "match"),
+    "匹配": ("matching", "match", "impedance"),
+    "集总端口": ("lumped", "port"),
+    "波导": ("waveguide",),
+    "开口波导": ("open", "waveguide", "oewg"),
+    "波导端口": ("waveguide", "port"),
+    "缝隙": ("slot", "aperture"),
+    "U槽": ("u-slot", "slot"),
+    "U形槽": ("u-slot", "slot"),
+    "口径": ("aperture",),
+    "喇叭": ("horn",),
+    "反射板": ("reflector", "ground", "plane"),
+    "地板": ("ground", "plane"),
+    "地平面": ("ground", "plane"),
+    "镜像电流": ("image", "current", "cancellation"),
+    "短路销钉": ("shorting", "pin", "via"),
+    "销钉": ("pin", "via", "shorting"),
+    "交叉极化": ("cross-pol", "cross", "polarization"),
+    # --- 过孔 / 封装结构 ---
+    "过孔": ("via", "hole", "plated"),
+    "盲孔": ("blind", "via"),
+    "埋孔": ("buried", "via"),
+    "通孔": ("through", "via", "hole"),
+    "玻璃通孔": ("tgv", "through", "glass", "via"),
+    "反焊盘": ("antipad", "anti-pad", "clearance"),
+    "焊盘": ("pad",),
+    "空气槽": ("air", "groove", "cavity"),
+    "微蛇形": ("meander", "serpentine"),
+    "蛇形": ("meander", "serpentine"),
+    "弯折": ("meander", "bend", "folded"),
+    "折叠": ("folded", "dipole"),
+    # --- 材料 / 基板 ---
+    "介电常数": ("permittivity", "dielectric", "constant", "er", "εr"),
+    "相对介电常数": ("permittivity", "dielectric", "constant", "er", "εr"),
+    "损耗角正切": ("loss", "tangent", "tan", "delta", "tand"),
+    "损耗角": ("loss", "tangent", "tan", "delta"),
+    "介质损耗": ("dielectric", "loss", "tangent"),
+    "趋肤": ("skin", "depth", "effect"),
+    "电导率": ("conductivity", "sigma"),
+    "罗杰斯": ("rogers", "ro4350b", "ro4003c"),
+    "板材": ("substrate", "laminate", "material"),
+    "介质基板": ("dielectric", "substrate"),
+    "高频基板": ("rf", "substrate", "laminate"),
+    "粘结片": ("bonding", "film", "prepreg"),
+    "玻璃基板": ("glass", "substrate", "tgv"),
+    "熔融石英": ("fused", "silica", "quartz"),
+    "液晶聚合物": ("lcp", "liquid", "crystal", "polymer"),
+    "聚四氟乙烯": ("ptfe", "teflon"),
+    "厚度": ("thickness", "height"),
+    # --- 封装 / 毫米波 ---
+    "封装天线": ("aip", "antenna", "package", "packaging"),
+    "系统级封装": ("sip", "system", "package"),
+    "毫米波": ("millimeter", "wave", "mmwave", "mm-wave"),
+    "太赫兹": ("terahertz", "thz"),
+    "片上": ("on-chip", "chip"),
+    # --- 贴片变体 / 微带 ---
+    "堆叠贴片": ("stacked", "patch"),
+    "叠层贴片": ("stacked", "patch"),
+    "寄生贴片": ("parasitic", "patch"),
+    "开槽贴片": ("slotted", "patch", "slot"),
+    "圆极化": ("circular", "polarization", "cp"),
+    "线极化": ("linear", "polarization"),
+    "双极化": ("dual", "polarization"),
+    "双频": ("dual-band", "dual", "frequency"),
+    "宽带": ("wideband", "broadband", "bandwidth"),
+    "小型化": ("miniaturization", "compact", "size"),
+    "谐振长度": ("resonant", "length"),
+    "谐振": ("resonant", "resonance"),
+    "边缘场": ("fringing", "field", "edge"),
+    "等效介电常数": ("effective", "permittivity", "eps"),
+    "导波波长": ("guided", "wavelength", "lambda"),
+    "微带线": ("microstrip", "line"),
+    "传输线": ("transmission", "line"),
+    "品质因数": ("quality", "factor"),
+    "轴向比": ("axial", "ratio"),
+    # --- HFSS / AEDT 求解与排障 ---
+    "自适应网格": ("adaptive", "mesh"),
+    "收敛": ("convergence", "delta"),
+    "插值扫频": ("interpolating", "sweep"),
+    "离散扫频": ("discrete", "sweep"),
+    "快速扫频": ("fast", "sweep"),
+    "求解设置": ("setup", "solution", "frequency"),
+    "远场": ("far", "field", "farfield"),
+    "近场": ("near", "field"),
+    "无限大地": ("infinite", "ground", "plane"),
+    "理想导体": ("pec", "perfect", "electric", "conductor"),
+    "辐射边界": ("radiation", "boundary"),
+    "完美匹配层": ("pml", "perfectly", "matched", "layer"),
+    "重归一化": ("renorm", "renormalize", "renormimp", "impedance"),
+    "积分线": ("integration", "line"),
+    "特征模": ("eigenmode", "characteristic", "mode"),
+    "模式": ("mode", "modes"),
+    "相交": ("intersect", "intersection", "overlap"),
+    "重叠": ("overlap", "intersect"),
+    "材料覆盖": ("material", "override"),
+    "布尔": ("boolean", "subtract", "unite", "intersect"),
+    "相减": ("subtract", "boolean"),
+    "合并": ("unite", "boolean"),
+    "共形": ("conformal",),
+    "钻孔": ("drill", "hole", "subtract"),
+    "代理": ("proxy", "grpc", "http_proxy"),
+    "卡死": ("stuck", "hang", "timeout"),
+    "报错": ("error", "failed", "exception"),
+    "排障": ("troubleshoot", "fix", "workaround"),
+    "经验": ("experience", "playbook", "verified"),
+    "锁": ("lock", "semaphore"),
+    "超时": ("timeout",),
+    "孤儿进程": ("orphan", "process", "terminate"),
+    # --- 理论 / 指标 ---
+    "方向图": ("radiation", "pattern"),
+    "主瓣": ("main", "lobe"),
+    "副瓣": ("sidelobe", "side", "lobe"),
+    "波束宽度": ("beamwidth", "beam", "width"),
+    "方向性": ("directivity",),
+    "效率": ("efficiency",),
+    "口径效率": ("aperture", "efficiency"),
+    "有效面积": ("effective", "aperture", "area"),
+    "弗里斯": ("friis", "transmission", "equation"),
+    "雷达截面": ("rcs", "radar", "cross", "section"),
+    "群延迟": ("group", "delay"),
+    "群时延": ("group", "delay", "time-domain"),
+    "时域": ("time-domain", "group", "delay", "ringing"),
+    "振铃": ("ringing", "resistive", "loading", "vca-rl"),
+    "指数渐变": ("exponential", "taper", "vivaldi"),
+    "电阻加载": ("resistive", "loading", "vca-rl", "ringing"),
+    "相位中心": ("phase", "center"),
+    "驻波比": ("vswr", "swr", "standing", "wave", "ratio"),
+    "史密斯圆图": ("smith", "chart"),
+    "S参数": ("s-parameter", "s11", "scattering"),
+    "s参数": ("s-parameter", "s11", "scattering"),
+    "散射参数": ("scattering", "parameter", "s-parameter"),
+    "插入损耗": ("insertion", "loss"),
+    "耦合器": ("coupler",),
+    "功分器": ("power", "divider", "splitter"),
+    "滤波器": ("filter",),
+    # --- 前沿 / 文献 ---
+    "技术进展": ("advances", "progress", "recent", "survey"),
+    "研究进展": ("advances", "progress", "recent", "survey"),
+    "最新进展": ("advances", "recent", "state-of-the-art"),
+    "综述": ("survey", "review"),
+    "前沿": ("frontier", "state-of-the-art", "sota", "recent"),
+    "超表面": ("metasurface", "metamaterial"),
+    "超材料": ("metamaterial", "metasurface"),
+    "智能反射面": ("ris", "reconfigurable", "intelligent", "surface"),
+    "可重构": ("reconfigurable",),
+    "频率选择表面": ("fss", "frequency", "selective", "surface"),
+    "透镜": ("lens", "luneburg", "rotman"),
+    "反射阵": ("reflectarray",),
+    "透射阵": ("transmitarray",),
+    "基片集成波导": ("siw", "substrate", "integrated", "waveguide"),
+    "缺陷地": ("dgs", "defected", "ground", "structure"),
+    "天线": ("antenna",),
 }
 
 
 def infer_question_roles(question: str) -> list[str]:
     q = question.lower()
     roles: list[str] = []
+    if any(k in q for k in ("p01", "benchmark", "黄金基准", "基准")):
+        roles.append("benchmark")
     if re.search(r"\btable\s+(?:[ivxlcdm]+|\d+)\b", q) or any(
         k in q
         for k in (
@@ -59,10 +251,18 @@ def infer_question_roles(question: str) -> list[str]:
         )
     ):
         roles.append("target_paper")
-    if any(k in question for k in ("自由空间", "波长", "半波", "理论", "轴比", "增益", "带宽", "微带", "贴片", "基板", "极化", "回波损耗")) or any(
+    if any(k in question for k in ("自由空间", "波长", "半波", "理论", "轴比", "增益", "带宽", "微带", "贴片", "基板", "极化", "回波损耗", "时域", "群时延", "振铃", "指数渐变", "电阻加载", "同轴线", "特性阻抗", "半径比", "磁电偶极子", "互补辐射", "栅瓣", "扫描盲点", "阵列因子", "互耦", "方向性", "传输公式", "截止频率")) or "chu" in q or any(
         k in q
         for k in (
             "wavelength",
+            "vivaldi",
+            "vca",
+            "vca-rl",
+            "group delay",
+            "ringing",
+            "exponential taper",
+            "resistive loading",
+            "time-domain",
             "lambda",
             "half-wave",
             "half wave",
@@ -85,12 +285,17 @@ def infer_question_roles(question: str) -> list[str]:
         )
     ):
         roles.append("theory")
+    coax_theory_only = (
+        "coaxial" in q
+        and any(k in question for k in ("特性阻抗", "半径比", "公式"))
+        and not any(k in q for k in ("hfss", "port", "boundary", "mesh", "aedt"))
+        and not any(k in question for k in ("端口", "边界", "网格"))
+    )
     if any(k in question for k in ("端口", "辐射", "边界", "手册", "扫频", "网格")) or any(
         k in q
         for k in (
             "lumped port",
             "wave port",
-            "coaxial",
             "probe",
             "integration line",
             "radiation",
@@ -104,10 +309,143 @@ def infer_question_roles(question: str) -> list[str]:
             "delta s",
             "mesh",
         )
-    ):
+    ) or ("coaxial" in q and not coax_theory_only):
         roles.append("solver_manual")
-    if any(k in q for k in ("pyaedt", "api", "create_box", "modeler", "lumped_port(", "aedt")):
+    if any(k in q for k in ("pyaedt", "api", "create_box", "modeler", "lumped_port(", "aedt")) or any(
+        k in q
+        for k in (
+            "insertfrequencysweep",
+            "create_frequency_sweep",
+            "create_linear_step_sweep",
+            "create_setup",
+            "wave_port",
+            "lumped_port",
+            "get_expression_data",
+            "renormimp",
+            "subtract(",
+            "create_cylinder",
+            "add_material",
+            "create_polyline",
+            "create_equationbased_curve",
+            "cover_lines",
+            "assign_lumped_rlc_to_sheet",
+            "create_lumped_rlc_between_objects",
+            "__setitem__",
+            "sweep_along_vector",
+            "thicken_sheet",
+            "insertfrequency",
+        )
+    ):
         roles.append("api_reference")
+    if any(
+        k in question
+        for k in (
+            "基板材料",
+            "介质基板",
+            "高频基板",
+            "高频板材",
+            "介电常数",
+            "损耗角",
+            "材料参数",
+            "数据手册",
+            "材料库",
+            "板材参数",
+        )
+    ) or any(
+        k in q
+        for k in (
+            "rogers",
+            "ro4350",
+            "ro4003",
+            "ro4450",
+            "rt/duroid",
+            "duroid",
+            "taconic",
+            "tly-5",
+            "isola",
+            "astra mt",
+            "fr4",
+            "fused silica",
+            "loss tangent",
+            "dielectric constant",
+            "substrate material",
+            "material datasheet",
+            "datasheet",
+            "tgv",
+            "lcp",
+        )
+    ):
+        roles.append("material_datasheet")
+    if any(
+        k in question
+        for k in (
+            "报错",
+            "怎么修",
+            "怎么办",
+            "排障",
+            "踩坑",
+            "实测",
+            "经验",
+            "卡死",
+            "相交",
+            "超时",
+            "锁死",
+            "孤儿进程",
+        )
+    ) or any(
+        k in q
+        for k in (
+            "error",
+            "failed",
+            "failure",
+            "fix",
+            "troubleshoot",
+            "workaround",
+            "intersect",
+            "stuck",
+            "hang",
+            "timeout",
+            "playbook",
+            "verified experience",
+            "how to fix",
+            "semaphore",
+            "orphan",
+        )
+    ):
+        roles.append("validated_experience")
+    if any(
+        k in question
+        for k in (
+            "技术进展",
+            "研究进展",
+            "最新进展",
+            "前沿",
+            "综述",
+            "文献调研",
+            "文献卡",
+            "文献进展",
+            "对标",
+            "调研",
+        )
+    ) or any(
+        k in q
+        for k in (
+            "sota",
+            "state-of-the-art",
+            "state of the art",
+            "survey",
+            "recent advances",
+            "advances",
+            "millimeter-wave phased array",
+            "wide-angle scanning",
+            "decoupled magneto-electric",
+            "literature review",
+            "literature card",
+            "doi:",
+            "10.1109",
+        )
+    ):
+        roles.append("literature_advance")
     if any(
         k in q
         for k in (
@@ -408,7 +746,14 @@ def route_query(
         role = chunk.get("knowledge_role")
         if role not in wanted:
             continue
-        if aedt_version:
+        # Version filters bind only to software-bound roles. Software-independent
+        # roles (theory / material_datasheet / literature_advance / target_paper /
+        # supplement) must never be rejected for lacking a solver version.
+        version_bound = role in SOFTWARE_BOUND_ROLES and (
+            role != "validated_experience"
+            or bool(chunk.get("aedt_version") or chunk.get("pyaedt_version"))
+        )
+        if version_bound and aedt_version:
             chunk_ver = chunk.get("aedt_version")
             if not chunk_ver:
                 reject_reasons.append(
@@ -420,7 +765,7 @@ def route_query(
                     f"{chunk.get('source_id')}: aedt_version {chunk_ver} != {aedt_version}"
                 )
                 continue
-        if pyaedt_version:
+        if version_bound and pyaedt_version:
             chunk_ver = chunk.get("pyaedt_version")
             if not chunk_ver:
                 reject_reasons.append(

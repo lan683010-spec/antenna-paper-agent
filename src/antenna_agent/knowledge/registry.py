@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from antenna_agent.knowledge.policy import load_workspace_shared_policy
 from antenna_agent.knowledge.schema import (
@@ -66,7 +66,12 @@ def load_registry(workspace: Path) -> dict[str, Any]:
     return data
 
 
-def save_registry(workspace: Path, registry: dict[str, Any]) -> Path:
+def save_registry(
+    workspace: Path,
+    registry: dict[str, Any],
+    *,
+    approval_hook: Callable[..., dict[str, Any]] | None = None,
+) -> Path:
     """Atomically replace registry pointer; never unlink-then-write."""
     path = registry_path(workspace)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -81,6 +86,12 @@ def save_registry(workspace: Path, registry: dict[str, Any]) -> Path:
     if path.is_file():
         kwargs["target_hash"] = f"sha256:{sha256_file(path)}"
     kwargs["content_hash"] = f"sha256:{sha256_json(registry, compact=False)}"
+    if approval_hook is not None:
+        from antenna_agent.security.approval import ApprovalDenied
+
+        issued = approval_hook("mutate_registry", **kwargs)
+        if not issued.get("ok"):
+            raise ApprovalDenied(issued)
     assert_approval("mutate_registry", **kwargs)
     registry = dict(registry)
     registry["updated_at_utc"] = _now()
@@ -107,7 +118,12 @@ def with_registry_lock(workspace: Path):
     return ExclusiveFileLock(path)
 
 
-def register_source(workspace: Path, payload: dict[str, Any]) -> dict[str, Any]:
+def register_source(
+    workspace: Path,
+    payload: dict[str, Any],
+    *,
+    approval_hook: Callable[..., dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     with with_registry_lock(workspace):
         reg = load_registry(workspace)
         source_id = normalize_source_id(str(payload["source_id"]))
@@ -139,11 +155,17 @@ def register_source(workspace: Path, payload: dict[str, Any]) -> dict[str, Any]:
             status=str(payload.get("status") or "registered"),
             notes=payload.get("notes"),
             pending_reason=payload.get("pending_reason"),
+            license=payload.get("license"),
+            license_verified=payload.get("license_verified"),
+            doi=payload.get("doi"),
+            year=payload.get("year"),
+            topics=payload.get("topics"),
+            source_url=payload.get("source_url"),
         )
         row["history"].append({"at": _now(), "event": "registered", "status": row["status"]})
         row["current_revision"] = None
         reg["sources"][source_id] = row
-        save_registry(workspace, reg)
+        save_registry(workspace, reg, approval_hook=approval_hook)
         return row
 
 
@@ -221,6 +243,7 @@ def activate_committed_revision(
     expected_revision: str,
     event: str = "activated",
     allow_from_disabled: bool = False,
+    approval_hook: Callable[..., dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Activate under one registry lock with revision/status CAS.
 
@@ -278,7 +301,7 @@ def activate_committed_revision(
             }
         )
         reg["sources"][sid] = row
-        save_registry(workspace, reg)
+        save_registry(workspace, reg, approval_hook=approval_hook)
         return {"ok": True, "source": row, "already_active": False}
 
 

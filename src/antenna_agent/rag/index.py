@@ -684,22 +684,6 @@ def discard_staged_index(
     persist_dir = resolve_under_workspace(workspace, persist_norm)
     case_id = str((staged.get("pointer_payload") or {}).get("case_id") or "")
     name = str(staged["collection"])
-    # Live pointer wins over the caller's boolean.
-    try:
-        active = load_case_index_pointer(
-            workspace=workspace, case_id=case_id, persist_rel=persist_norm
-        )
-    except FileNotFoundError:
-        active = None
-    except Exception as exc:  # noqa: BLE001
-        raise PathSafetyError(
-            f"refusing to discard staged index while active pointer is unreadable: {exc}"
-        ) from exc
-    if active is not None and str(active.get("collection") or "") == name:
-        raise PathSafetyError(
-            f"refusing to discard active vector collection {name!r} for case {case_id!r}"
-        )
-
     lock_path = resolve_under_workspace(workspace, index_lock_rel(case_id, persist_norm))
     warnings: list[str] = []
     with ExclusiveFileLock(lock_path):
@@ -715,18 +699,37 @@ def discard_staged_index(
                 raise PathSafetyError(
                     f"refusing to discard active vector collection {name!r} for case {case_id!r}"
                 )
+            payload = staged["pointer_payload"]
+            identity = staged.get("identity")
+            rel = f"{persist_norm}/{name}.identity.json"
+            if (not identity or staged.get("staged") is not True
+                    or staged.get("commit_status") != "staged"
+                    or staged.get("pointer_rel") != case_index_pointer_rel(case_id, persist_norm)
+                    or name != collection_name(case_id=case_id, identity_key=identity, build_id=name.rsplit("_", 1)[-1])
+                    or payload.get("sidecar_rel") != rel):
+                raise PathSafetyError("invalid staged collection descriptor")
+            sidecar = resolve_under_workspace(workspace, rel)
+            expected = {"case_id": case_id, "persist_rel": persist_norm, "identity_key": identity}
+            owned = {**expected, "owner": INDEX_POINTER_OWNER, "collection": name}
+            if any(payload.get(k) != v for k, v in owned.items()):
+                raise PathSafetyError("staged pointer identity mismatch")
+            if sidecar != persist_dir / f"{name}.identity.json":
+                raise PathSafetyError("staged sidecar path mismatch")
+            side = _read_pointer(sidecar)
+            if not side or any(side.get(k) != v for k, v in {**owned, "canonical_basename": name}.items()):
+                raise PathSafetyError("staged sidecar identity mismatch")
             client = _client(persist_dir)
             try:
+                meta = client.get_collection(name).metadata or {}
+                if any(meta.get(k) != v for k, v in {**expected, "status": "staging"}.items()):
+                    raise PathSafetyError("staged collection ownership mismatch")
                 client.delete_collection(name)
-            except Exception as exc:  # noqa: BLE001
-                warnings.append(f"discard collection failed: {type(exc).__name__}: {exc}")
-            sidecar = persist_dir / f"{name}.identity.json"
-            if sidecar.exists():
                 try:
                     sidecar.unlink()
                 except OSError as exc:
                     warnings.append(f"discard sidecar failed: {exc}")
-            _clear_chroma_system_cache()
+            finally:
+                _clear_chroma_system_cache()
     return {"discarded": name, "warnings": warnings, "refused": False}
 
 

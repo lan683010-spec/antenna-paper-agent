@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import socket
+import urllib.error
 
 import pytest
 
@@ -12,6 +14,7 @@ from antenna_agent.llm.config import load_deepseek_config
 from antenna_agent.llm.errors import (
     LLMAuthError,
     LLMConfigError,
+    LLMHTTPError,
     LLMRateLimitError,
     LLMResponseError,
 )
@@ -126,6 +129,55 @@ def test_rate_limit_retries_count_toward_budget() -> None:
         client.chat_completions(messages=[{"role": "user", "content": "x"}])
     assert len(transport.calls) == 3
     assert client.request_count == 3
+
+
+@pytest.mark.parametrize("disconnect", [
+    http.client.RemoteDisconnected("remote closed"),
+    ConnectionResetError("connection reset"),
+    urllib.error.URLError(http.client.RemoteDisconnected("wrapped remote close")),
+])
+def test_transport_disconnect_retries_then_succeeds(disconnect) -> None:
+    cfg = load_deepseek_config(overrides={"max_retries": 1})
+    transport = ScriptedTransport([
+        disconnect,
+        TransportResponse(200, {}, json.dumps(_ok_tool_body()).encode()),
+    ])
+    client = DeepSeekClient(cfg, transport=transport, api_key="sk-x")
+    result = client.chat_completions(messages=[{"role": "user", "content": "x"}])
+    assert result.transport_status == 200
+    assert result.request_count_delta == 2
+    assert result.usage_unknown is True
+    assert len(transport.calls) == 2
+
+
+def test_transport_disconnect_respects_http_attempt_budget() -> None:
+    cfg = load_deepseek_config(overrides={"max_retries": 3})
+    transport = ScriptedTransport([ConnectionResetError("connection reset")])
+    client = DeepSeekClient(cfg, transport=transport, api_key="sk-x")
+    with pytest.raises(LLMHTTPError, match="transport failure") as caught:
+        client.chat_completions(
+            messages=[{"role": "user", "content": "x"}],
+            remaining_http_attempts=1,
+        )
+    assert caught.value.http_attempts == 1
+    assert len(transport.calls) == 1
+    assert client.request_count == 1
+
+
+def test_rate_limit_message_is_provider_aware() -> None:
+    cfg = load_deepseek_config(overrides={
+        "provider": "openai_compatible",
+        "base_url": "https://example.test/v1",
+        "model": "test-model",
+        "context_window_tokens": 32768,
+        "allow_unverified_limits": True,
+        "max_retries": 0,
+    })
+    transport = ScriptedTransport([TransportResponse(429, {}, b'{"error":"rate"}')])
+    client = DeepSeekClient(cfg, transport=transport, api_key="sk-x")
+    with pytest.raises(LLMRateLimitError, match="openai_compatible rate limited") as caught:
+        client.chat_completions(messages=[{"role": "user", "content": "x"}])
+    assert "rate limit" in str(caught.value)
 
 
 def test_timeout_marks_usage_unknown_not_zero_cost() -> None:

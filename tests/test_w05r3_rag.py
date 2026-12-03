@@ -75,6 +75,34 @@ def test_chroma_publish_and_filtered_search(make_workspace):
     assert ranked
 
 
+def test_local_e5_model_is_cached_by_model_id_and_cache_dir(monkeypatch, tmp_path):
+    from antenna_agent.rag import embeddings
+
+    class FakeSentenceTransformer:
+        calls = []
+
+        def __init__(self, model_id, **kwargs):
+            self.model_id = model_id
+            self.kwargs = kwargs
+            self.calls.append((model_id, kwargs))
+
+        def get_sentence_embedding_dimension(self):
+            return embeddings.DEFAULT_DIMENSION
+
+    monkeypatch.setattr(embeddings, "require_sentence_transformers", lambda: FakeSentenceTransformer)
+    embeddings._EMBEDDING_MODEL_CACHE.clear()
+    try:
+        first = embeddings.LocalE5Embedder(cache_folder=tmp_path / "one", local_files_only=True)
+        second = embeddings.LocalE5Embedder(cache_folder=tmp_path / "one", local_files_only=True)
+        other_cache = embeddings.LocalE5Embedder(cache_folder=tmp_path / "two", local_files_only=True)
+        assert len(FakeSentenceTransformer.calls) == 2
+        assert first._model is second._model
+        assert first._model is not other_cache._model
+        assert all(call[1]["local_files_only"] is True for call in FakeSentenceTransformer.calls)
+    finally:
+        embeddings._EMBEDDING_MODEL_CACHE.clear()
+
+
 def test_official_api_question_hits_lumped_port_body(make_workspace):
     ws = make_workspace(name="w05r3_api", seed_examples=False)
     seed_minimal_pack(ws, ingest=True)

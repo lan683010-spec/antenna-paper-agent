@@ -122,6 +122,49 @@ def test_read_case_branch_rejects_extra_fields(make_workspace) -> None:
         validate_tool_arguments("read_case", {"kind": "not_a_kind"})
 
 
+@pytest.mark.parametrize("rel", [
+    "reports/development/cases/demo/modeling_spec.json",
+    "cases/demo/modeling_spec.json",
+])
+def test_read_case_modeling_spec_from_supported_locations(make_workspace, rel: str) -> None:
+    ws = make_workspace(name="tool_merge_modeling_spec", seed_examples=False)
+    spec = json.loads(
+        (Path(__file__).parent / "fixtures" / "p01_modeling_spec.json").read_text(encoding="utf-8")
+    )
+    spec["case_id"] = "demo"
+    path = ws / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(spec), encoding="utf-8")
+
+    out = execute_tool(
+        name="read_case",
+        arguments={"kind": "modeling_spec"},
+        ctx=ToolContext(workspace=ws, case_id="demo"),
+        evidence_blocks=[],
+    )
+    assert out["ok"] is True, out
+    assert out["report_rel"] == rel
+    assert out["modeling_spec"] == spec
+    assert out["validation"]["ok"] is True
+    assert out["hfss_solved"] is False
+
+
+def test_read_case_modeling_spec_missing_and_extra_fields(make_workspace) -> None:
+    ws = make_workspace(name="tool_merge_modeling_spec_missing", seed_examples=False)
+    ctx = ToolContext(workspace=ws, case_id="demo")
+    out = execute_tool(
+        name="read_case", arguments={"kind": "modeling_spec"}, ctx=ctx, evidence_blocks=[]
+    )
+    assert out["ok"] is False
+    assert out["error_type"] == "missing"
+    assert out["candidates"] == [
+        "reports/development/cases/demo/modeling_spec.json",
+        "cases/demo/modeling_spec.json",
+    ]
+    with pytest.raises(ValueError, match="schema validation failed"):
+        validate_tool_arguments("read_case", {"kind": "modeling_spec", "report_rel": "other.json"})
+
+
 def test_prepare_solve_spec_rejects_experiment_kind_cross_branch(make_workspace) -> None:
     ws = make_workspace(name="tool_merge_prepare_cross", seed_examples=False)
     ctx = ToolContext(workspace=ws, case_id="EngineeringDemo")

@@ -1,0 +1,304 @@
+{
+  "pack": "pyaedt_1_8_api",
+  "pyaedt_version": "1.8.0",
+  "aedt_version": "2026.1",
+  "generated_at_utc": "2026-11-24T09:21:16.561170+00:00",
+  "interpreter": "G:\\agent应用\\项目\\.venv\\Scripts\\python.exe",
+  "method_count": 48,
+  "methods": [
+    {
+      "class": "Hfss",
+      "module": "ansys.aedt.core",
+      "method": "lumped_port",
+      "signature": "(self, assignment: 'str | int | list', reference: 'Object3d | int | list | None' = None, create_port_sheet: 'bool' = False, port_on_plane: 'bool' = True, integration_line: 'int | Gravity | list[float]' = 0, impedance: 'float | int' = 50, name: 'str | None' = None, renormalize: 'bool' = True, deembed: 'bool' = False, terminals_rename: 'bool' = True, auto_identify: 'bool' = False) -> 'BoundaryObject'"
+    },
+    {
+      "class": "Hfss",
+      "module": "ansys.aedt.core",
+      "method": "wave_port",
+      "signature": "(self, assignment: 'int | Object3d | FacePrimitive', reference: 'int | str | list | Object3d' = None, create_port_sheet: 'bool | None' = False, create_pec_cap: 'bool | None' = False, integration_line: 'int | Gravity | None' = 0, port_on_plane: 'bool | None' = True, modes: 'int | None' = 1, impedance: 'float | None' = 50, name: 'str | None' = None, renormalize: 'bool | None' = True, deembed: 'float | None' = 0, is_microstrip: 'bool | None' = False, vfactor: 'int | None' = 3, hfactor: 'int | None' = 5, terminals_rename: 'bool | None' = True, characteristic_impedance: 'str | list | None' = 'Zpi') -> 'BoundaryObject'"
+    },
+    {
+      "class": "Hfss",
+      "module": "ansys.aedt.core",
+      "method": "create_setup",
+      "signature": "(self, name: 'str' = 'MySetupAuto', setup_type: 'str | None' = None, **kwargs) -> \"'SetupHFSS | SetupHFSSAuto'\""
+    },
+    {
+      "class": "Hfss",
+      "module": "ansys.aedt.core",
+      "method": "create_linear_step_sweep",
+      "signature": "(self, setup, unit, start_frequency, stop_frequency, step_size, name: 'str | None' = None, save_fields: 'bool' = True, save_rad_fields: 'bool' = False, sweep_type: 'str' = 'Discrete') -> \"'SweepHFSS | bool'\""
+    },
+    {
+      "class": "Hfss",
+      "module": "ansys.aedt.core",
+      "method": "assign_radiation_boundary_to_objects",
+      "signature": "(self, assignment: 'str | list | Object3d', name: 'str | None' = None) -> 'BoundaryObject'"
+    },
+    {
+      "class": "Hfss",
+      "module": "ansys.aedt.core",
+      "method": "assign_radiation_boundary_to_faces",
+      "signature": "(self, assignment: 'str | list', name: 'str | None' = None) -> 'BoundaryObject'"
+    },
+    {
+      "class": "Hfss",
+      "module": "ansys.aedt.core",
+      "method": "assign_primary",
+      "signature": "(self, assignment: 'int | FacePrimitive', u_start: 'list', u_end: 'list', reverse_v: 'bool | None' = False, coordinate_system: 'str | None' = 'Global', name: 'str | None' = None) -> 'BoundaryObject'"
+    },
+    {
+      "class": "Hfss",
+      "module": "ansys.aedt.core",
+      "method": "assign_secondary",
+      "signature": "(self, assignment: 'int | FacePrimitive', primary: 'str', u_start: 'list', u_end: 'list', reverse_v: 'bool | None' = False, phase_delay: 'str | None' = 'UseScanAngle', phase_delay_param1: 'str | None' = '0deg', phase_delay_param2: 'str | None' = '0deg', coordinate_system: 'str | None' = 'Global', name: 'str | None' = None) -> 'BoundaryObject'"
+    },
+    {
+      "class": "Hfss",
+      "module": "ansys.aedt.core",
+      "method": "create_floquet_port",
+      "signature": "(self, assignment: 'str | list', lattice_origin: 'list | None' = None, lattice_a_end: 'list | None' = None, lattice_b_end: 'list | None' = None, modes: 'int' = 2, name: 'str | None' = None, renormalize: 'bool' = True, deembed_distance: 'int | float | str' = 0, reporter_filter: 'bool | list' = True, lattice_cs: 'str' = 'Global') -> 'BoundaryObject'"
+    },
+    {
+      "class": "Hfss",
+      "module": "ansys.aedt.core",
+      "method": "export_touchstone",
+      "signature": "(self, setup: str | None = None, sweep: str | None = None, output_file: str | None = None, variations: list | None = None, variations_value: list | None = None, renormalization: bool = False, impedance: float | None = None, gamma_impedance_comments: bool = False) -> str | bool"
+    },
+    {
+      "class": "Hfss",
+      "module": "ansys.aedt.core",
+      "method": "get_touchstone_data",
+      "signature": "(self, setup: str | None = None, sweep: str | None = None, variations: dict | None = None) -> list"
+    },
+    {
+      "class": "Modeler3D",
+      "module": "ansys.aedt.core.modeler.modeler_3d",
+      "method": "create_box",
+      "signature": "(self, origin: 'list', sizes: 'list', name: 'str' = None, material: 'str' = None, **kwargs) -> \"'Object3d'\""
+    },
+    {
+      "class": "Modeler3D",
+      "module": "ansys.aedt.core.modeler.modeler_3d",
+      "method": "create_cylinder",
+      "signature": "(self, orientation: 'str | int | Plane', origin: 'list', radius: 'float | str', height: 'float | str', num_sides: 'int' = 0, name: 'str' = None, material: 'str' = None, **kwargs) -> \"'Object3d'\""
+    },
+    {
+      "class": "Modeler3D",
+      "module": "ansys.aedt.core.modeler.modeler_3d",
+      "method": "create_rectangle",
+      "signature": "(self, orientation: \"'str | int | Plane'\", origin: 'list | object', sizes: 'list', name: 'str' = None, material: 'str' = None, is_covered: 'bool' = True, **kwargs) -> \"'Object3d'\""
+    },
+    {
+      "class": "Modeler3D",
+      "module": "ansys.aedt.core.modeler.modeler_3d",
+      "method": "create_circle",
+      "signature": "(self, orientation: \"'str | int | Plane'\", origin: 'list', radius: 'float | int | str', num_sides: 'int' = 0, is_covered: 'bool' = True, name: 'str' = None, material: 'str' = None, non_model: 'bool' = False, **kwargs) -> \"'Object3d'\""
+    },
+    {
+      "class": "Modeler3D",
+      "module": "ansys.aedt.core.modeler.modeler_3d",
+      "method": "create_polyline",
+      "signature": "(self, points: 'list', segment_type: 'PolylineSegment | list' = None, cover_surface: 'bool' = False, close_surface: 'bool' = False, name: 'str | None' = None, material: 'str | None' = None, xsection_type: 'str' = None, xsection_orient: 'str' = None, xsection_width: 'int' = 1, xsection_topwidth: 'int' = 1, xsection_height: 'int' = 1, xsection_num_seg: 'int' = 0, xsection_bend_type: 'str' = None, non_model: 'bool' = False) -> 'Polyline'"
+    },
+    {
+      "class": "Modeler3D",
+      "module": "ansys.aedt.core.modeler.modeler_3d",
+      "method": "subtract",
+      "signature": "(self, blank_list: 'str | int | list | Object3d', tool_list: 'str | int | list | Object3d', keep_originals: 'bool' = True) -> 'bool'"
+    },
+    {
+      "class": "Modeler3D",
+      "module": "ansys.aedt.core.modeler.modeler_3d",
+      "method": "unite",
+      "signature": "(self, assignment: 'list', purge: 'bool' = False, keep_originals: 'bool' = False) -> 'str | bool'"
+    },
+    {
+      "class": "Modeler3D",
+      "module": "ansys.aedt.core.modeler.modeler_3d",
+      "method": "intersect",
+      "signature": "(self, assignment: 'list', keep_originals: 'bool' = False) -> 'str | None'"
+    },
+    {
+      "class": "Modeler3D",
+      "module": "ansys.aedt.core.modeler.modeler_3d",
+      "method": "move",
+      "signature": "(self, assignment: 'list | str', vector: 'list') -> 'bool'"
+    },
+    {
+      "class": "Modeler3D",
+      "module": "ansys.aedt.core.modeler.modeler_3d",
+      "method": "rotate",
+      "signature": "(self, assignment: 'str | int | list | Object3d', axis, angle: 'float' = 90.0, units: 'str' = 'deg') -> 'bool'"
+    },
+    {
+      "class": "Modeler3D",
+      "module": "ansys.aedt.core.modeler.modeler_3d",
+      "method": "mirror",
+      "signature": "(self, assignment: 'str | int | list | Object3d', origin: 'list', vector: 'list', duplicate: 'bool' = False, is_3d_comp: 'bool' = False, duplicate_assignment: 'bool' = True) -> 'list'"
+    },
+    {
+      "class": "Modeler3D",
+      "module": "ansys.aedt.core.modeler.modeler_3d",
+      "method": "sweep_along_vector",
+      "signature": "(self, assignment: 'str | int | list | Object3d', sweep_vector: 'list', draft_angle: 'int' = 0, draft_type: 'str' = 'Round') -> 'Object3d | list[Object3d]'"
+    },
+    {
+      "class": "Modeler3D",
+      "module": "ansys.aedt.core.modeler.modeler_3d",
+      "method": "thicken_sheet",
+      "signature": "(self, assignment: 'str | int | list | Object3d', thickness: 'float | str', both_sides: 'bool' = False) -> 'Object3d'"
+    },
+    {
+      "class": "Modeler3D",
+      "module": "ansys.aedt.core.modeler.modeler_3d",
+      "method": "split",
+      "signature": "(self, assignment: 'str | int | list | Object3d', plane: 'str' = None, sides: 'str' = 'Both', tool: 'str | int | FacePrimitive | EdgePrimitive | VertexPrimitive' = None, split_crossing_objs: 'bool' = False, delete_invalid_objs: 'bool' = True) -> 'list[str] | bool'"
+    },
+    {
+      "class": "Modeler3D",
+      "module": "ansys.aedt.core.modeler.modeler_3d",
+      "method": "connect",
+      "signature": "(self, assignment: 'list') -> 'list[Object3d] | bool'"
+    },
+    {
+      "class": "Modeler3D",
+      "module": "ansys.aedt.core.modeler.modeler_3d",
+      "method": "delete",
+      "signature": "(self, assignment: 'list' = None) -> 'bool'"
+    },
+    {
+      "class": "Modeler3D",
+      "module": "ansys.aedt.core.modeler.modeler_3d",
+      "method": "create_coordinate_system",
+      "signature": "(self, origin: 'list | None' = None, reference_cs: 'str' = 'Global', name: 'str | None' = None, mode: 'str' = 'axis', view: 'str' = 'iso', x_pointing: 'list | None' = None, y_pointing: 'list | None' = None, psi: 'int' = 0, theta: 'int' = 0, phi: 'int' = 0, u: 'list | None' = None) -> \"'CoordinateSystem'\""
+    },
+    {
+      "class": "Materials",
+      "module": "ansys.aedt.core.modules.material_lib",
+      "method": "add_material",
+      "signature": "(self, name: str, properties: dict = None) -> ansys.aedt.core.modules.material.Material | bool"
+    },
+    {
+      "class": "Materials",
+      "module": "ansys.aedt.core.modules.material_lib",
+      "method": "duplicate_material",
+      "signature": "(self, material: str, name: str = None, properties: list[str] = None) -> ansys.aedt.core.modules.material.Material | bool"
+    },
+    {
+      "class": "PostProcessorHFSS",
+      "module": "ansys.aedt.core.visualization.post.post_hfss",
+      "method": "get_solution_data",
+      "signature": "(self, expressions: 'str | list' = None, setup_sweep_name: 'str | None' = None, domain: 'str | None' = None, variations: 'dict | None' = None, primary_sweep_variable: 'str | None' = None, report_category: 'str | None' = None, context: 'str | dict | None' = None, subdesign_id: 'int | None' = None, polyline_points: 'int' = 1001, math_formula: 'str | None' = None) -> 'SolutionData | bool'"
+    },
+    {
+      "class": "PostProcessorHFSS",
+      "module": "ansys.aedt.core.visualization.post.post_hfss",
+      "method": "create_report",
+      "signature": "(self, expressions: 'str | list' = None, setup_sweep_name: 'str' = None, domain: 'str' = 'Sweep', variations: 'dict' = None, primary_sweep_variable: 'str' = None, secondary_sweep_variable: 'str' = None, report_category: 'str' = None, plot_type: 'str' = 'Rectangular Plot', context: 'str | dict' = None, subdesign_id: 'int' = None, polyline_points: 'int' = 1001, plot_name: 'str' = None, matplotlib: 'bool' = False, show: 'bool' = True, hide_legend: 'bool' = False, snapshot_path: 'str' = None, width: 'int' = 800, height: 'int' = 450) -> 'Standard | AMIEyeDiagram | AMIConturEyeDiagram | EMIReceiver | EyeDiagram | CircuitNetlistReport | Fields | FarField | NearField | Spectral | ReportPlotter | bool'"
+    },
+    {
+      "class": "PostProcessorHFSS",
+      "module": "ansys.aedt.core.visualization.post.post_hfss",
+      "method": "export_field_file",
+      "signature": "(self, quantity: 'str', solution: 'str' = None, variations: 'dict[str, Any]' = None, output_file: 'str' = None, assignment: 'str' = 'AllObjects', objects_type: 'str' = 'Vol', intrinsics: 'str | dict[str, str]' = None, sample_points_file: 'str' = None, sample_points: 'list[list[float]]' = None, export_with_sample_points: 'bool' = True, reference_coordinate_system: 'str' = 'Global', export_in_si_system: 'bool' = True, export_field_in_reference: 'bool' = True) -> 'bool'"
+    },
+    {
+      "class": "PostProcessorHFSS",
+      "module": "ansys.aedt.core.visualization.post.post_hfss",
+      "method": "create_fieldplot_surface",
+      "signature": "(self, assignment: 'str | list[str] | list[FacePrimitive]', quantity: 'str', setup: 'str' = None, intrinsics: 'str | dict[str, str]' = None, plot_name: 'str' = None, field_type: 'str' = 'DC R/L Fields') -> 'FieldPlot'"
+    },
+    {
+      "class": "SetupHFSS",
+      "module": "ansys.aedt.core.modules.solve_setup",
+      "method": "create_frequency_sweep",
+      "signature": "(self, unit: 'str' = None, start_frequency: 'float' = 1.0, stop_frequency: 'float' = 10.0, num_of_freq_points: 'int' = None, name: 'str' = None, save_fields: 'bool' = True, save_rad_fields: 'bool' = False, sweep_type: 'str' = 'Discrete', interpolation_tol: 'float' = 0.5, interpolation_max_solutions: 'int' = 250) -> 'SweepHFSS | bool'"
+    },
+    {
+      "class": "SetupHFSS",
+      "module": "ansys.aedt.core.modules.solve_setup",
+      "method": "create_linear_step_sweep",
+      "signature": "(self, unit: 'str' = 'GHz', start_frequency: 'float' = 0.1, stop_frequency: 'float' = 2.0, step_size: 'float' = 0.05, name: 'str' = None, save_fields: 'bool' = True, save_rad_fields: 'bool' = False, sweep_type: 'str' = 'Discrete') -> 'SweepHFSS | bool'"
+    },
+    {
+      "class": "SetupHFSS",
+      "module": "ansys.aedt.core.modules.solve_setup",
+      "method": "create_single_point_sweep",
+      "signature": "(self, unit: 'str' = 'GHz', freq: 'float | list' = 1, name: 'str' = None, save_single_field: 'bool | list' = True, save_fields: 'bool' = False, save_rad_fields: 'bool' = False) -> 'SweepHFSS | bool'"
+    },
+    {
+      "class": "SetupHFSS",
+      "module": "ansys.aedt.core.modules.solve_setup",
+      "method": "add_sweep",
+      "signature": "(self, name: 'str' = None, sweep_type: 'str' = 'Interpolating', **props) -> 'SweepHFSS | bool'"
+    },
+    {
+      "class": "SetupHFSS",
+      "module": "ansys.aedt.core.modules.solve_setup",
+      "method": "get_sweep",
+      "signature": "(self, name: 'str' = None) -> 'SweepHFSS | bool'"
+    },
+    {
+      "class": "SetupHFSS",
+      "module": "ansys.aedt.core.modules.solve_setup",
+      "method": "delete_sweep",
+      "signature": "(self, name: 'str') -> 'bool'"
+    },
+    {
+      "class": "SetupHFSS",
+      "module": "ansys.aedt.core.modules.solve_setup",
+      "method": "enable_adaptive_setup_multifrequency",
+      "signature": "(self, frequencies: 'list', max_delta_s: 'float' = 0.02) -> 'bool'"
+    },
+    {
+      "class": "SweepHFSS",
+      "module": "ansys.aedt.core.modules.solve_sweeps",
+      "method": "add_subrange",
+      "signature": "(self, range_type: str, start: float, end: float = None, count: float = None, unit: str = 'GHz', save_single_fields: bool = False, clear: bool = False) -> bool"
+    },
+    {
+      "class": "SweepHFSS",
+      "module": "ansys.aedt.core.modules.solve_sweeps",
+      "method": "create",
+      "signature": "(self) -> bool"
+    },
+    {
+      "class": "SweepHFSS",
+      "module": "ansys.aedt.core.modules.solve_sweeps",
+      "method": "update",
+      "signature": "(self) -> bool"
+    },
+    {
+      "class": "SweepMatrix",
+      "module": "ansys.aedt.core.modules.solve_sweeps",
+      "method": "add_subrange",
+      "signature": "(self, range_type: str, start: float, end: float = None, count: float = None, unit: str = 'GHz', clear: bool = False, save_single_fields: bool = False) -> bool"
+    },
+    {
+      "class": "SweepMatrix",
+      "module": "ansys.aedt.core.modules.solve_sweeps",
+      "method": "create",
+      "signature": "(self) -> bool"
+    },
+    {
+      "class": "SweepMatrix",
+      "module": "ansys.aedt.core.modules.solve_sweeps",
+      "method": "update",
+      "signature": "(self) -> bool"
+    },
+    {
+      "class": "SolutionData",
+      "module": "ansys.aedt.core.visualization.post.solution_data",
+      "method": "get_expression_data",
+      "signature": "(self, expression: str = None, formula: str = 'real', convert_to_SI: bool = False, use_quantity: bool = False, sweeps: list | str = None) -> tuple[numpy.ndarray, numpy.ndarray]"
+    }
+  ],
+  "skipped": [
+    {
+      "class": "PostProcessorHFSS",
+      "method": "available_report_types"
+    }
+  ]
+}

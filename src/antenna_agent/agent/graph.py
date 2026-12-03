@@ -17,7 +17,7 @@ from antenna_agent.agent.tools import (
     action_idempotency_key,
     execute_tool,
     parse_tool_arguments,
-    TOOL_SCHEMAS,
+    select_tool_schemas,
 )
 from antenna_agent.llm.errors import LLMAuthError, LLMHTTPError, LLMRateLimitError, LLMResponseError
 from antenna_agent.optional_deps import require_langgraph
@@ -30,6 +30,76 @@ def _trace(node: str, status: str, **detail: Any) -> dict[str, Any]:
     if detail:
         event["detail"] = detail
     return event
+
+
+_RETRIEVAL_TOOL_NAMES = frozenset(
+    {"search", "route_knowledge", "retrieve", "keyword_search", "vector_search", "hybrid_search"}
+)
+_TOOL_MESSAGE_METADATA_KEYS = (
+    "ok",
+    "tool",
+    "method",
+    "query",
+    "mode",
+    "materials",
+    "idempotent_replay",
+    "nudge",
+    "search_budget_reached",
+    "error",
+    "error_type",
+    "recovery_hint",
+    "truncated_json",
+    "degraded",
+    "warning",
+)
+_CONTEXT_BLOCK_KEYS = (
+    "evidence_id",
+    "page",
+    "doc_id",
+    "case_id",
+    "source_id",
+    "heading",
+    "score",
+)
+
+
+def format_tool_message_for_llm(
+    name: str,
+    result: dict[str, Any],
+    *,
+    prior_evidence_ids: set[str],
+    max_block_chars: int = 1600,
+) -> dict[str, Any]:
+    if name not in _RETRIEVAL_TOOL_NAMES:
+        return result
+    projected = {
+        key: result[key] for key in _TOOL_MESSAGE_METADATA_KEYS if key in result
+    }
+    blocks = result.get("context_blocks")
+    projected_blocks: list[dict[str, Any]] = []
+    for block in blocks if isinstance(blocks, list) else []:
+        if not isinstance(block, dict):
+            continue
+        evidence_id = block.get("evidence_id")
+        if evidence_id is not None and evidence_id in prior_evidence_ids:
+            stub = {"evidence_id": evidence_id, "already_in_context": True}
+            for key in ("page", "doc_id"):
+                if key in block:
+                    stub[key] = block[key]
+            projected_blocks.append(stub)
+            continue
+        compact = {key: block[key] for key in _CONTEXT_BLOCK_KEYS if key in block}
+        compact.setdefault("evidence_id", evidence_id)
+        if "text" in block:
+            text = str(block.get("text") or "")
+            compact["text"] = (
+                text[:max_block_chars] + "...[truncated]"
+                if len(text) > max_block_chars
+                else text
+            )
+        projected_blocks.append(compact)
+    projected["context_blocks"] = projected_blocks
+    return projected
 
 
 def _deadline_stop(state: AgentState, *, node: str, steps: int) -> dict[str, Any] | None:
@@ -263,9 +333,19 @@ def build_agent_graph(
                     "content": (
                         "You are a retrieval assistant for one trusted antenna case. "
                         "Use only provided tools. Never change case_id or execute code. "
+                        "For English IEEE papers use English technical keywords with method='hybrid'; "
+                        "for Chinese sources use Chinese technical keywords as appropriate. "
+                        "Avoid repeating identical or zero-hit queries. "
+                        "For numerical tables, dimensions, stackups, or material parameters "
+                        "(including tables embedded as PDF images), check "
+                        "read_case(kind='modeling_spec') or read_case(kind='parameter_evidence') "
+                        "FIRST before repeating text searches. Keep searches focused, typically "
+                        "2-4 targeted queries; if evidence is absent from retrieved text and case "
+                        "reports, call finish_needs_evidence honestly instead of looping. "
                         "After retrieving evidence, you MUST call the finish_answer tool "
                         "with a non-empty answer and citations[].evidence_id from retrieved "
-                        "evidence; never end with plain assistant text alone."
+                        "evidence; never end with plain assistant text alone. "
+                        "Call finish_answer concisely once sufficient cited evidence is gathered."
                     ),
                 },
                 {"role": "user", "content": question},
@@ -326,12 +406,13 @@ def build_agent_graph(
         from antenna_agent.agent.token_budget import prepare_messages_for_send
 
         meter, budget = _resolve_meter_and_budget(state)
+        active_tools = select_tool_schemas(state.get("tool_profile") or "full")
         if meter is not None and budget is not None:
             patch = prepare_messages_for_send(
                 state,
                 meter=meter,
                 budget=budget,
-                tools=TOOL_SCHEMAS,
+                tools=active_tools,
                 enable_ordinary=bool(state.get("context_compaction", True)),
                 force_emergency=bool(state.get("context_emergency_requested", False)),
             )
@@ -356,6 +437,7 @@ def build_agent_graph(
 
     def node_model_uncompacted(state: AgentState) -> dict[str, Any]:
         steps = int(state.get("graph_steps") or 0) + 1
+        active_tools = select_tool_schemas(state.get("tool_profile") or "full")
         max_steps = coalesce_budget(state.get("max_graph_steps"), 24, name="max_graph_steps")
         max_req = coalesce_budget(state.get("max_model_requests"), 8, name="max_model_requests")
         max_http = coalesce_budget(state.get("max_http_attempts"), max_req, name="max_http_attempts")
@@ -576,12 +658,12 @@ def build_agent_graph(
                     try:
                         # Same body the client will send; gate uses shared enforce.
                         preview = client.build_request_body(
-                            messages=send_messages, tools=TOOL_SCHEMAS
+                            messages=send_messages, tools=active_tools
                         )
                         client.enforce_body_token_budget(preview)
                         result = client.chat_completions(
                             messages=send_messages,
-                            tools=TOOL_SCHEMAS,
+                            tools=active_tools,
                             remaining_http_attempts=remaining,
                             before_attempt=_before_attempt if ledger is not None else None,
                         )
@@ -611,7 +693,7 @@ def build_agent_graph(
                             emergency_state,
                             meter=meter2,
                             budget=budget2,
-                            tools=TOOL_SCHEMAS,
+                            tools=active_tools,
                             enable_ordinary=False,
                             force_emergency=True,
                         )
@@ -855,6 +937,13 @@ def build_agent_graph(
             return dead
         max_tools = coalesce_budget(state.get("max_tool_calls"), 12, name="max_tool_calls")
         tool_count = int(state.get("tool_calls") or 0)
+        search_calls = int(state.get("search_calls") or 0)
+        max_search_raw = state.get("max_search_calls")
+        max_searches = (
+            coalesce_budget(max_search_raw, 6, name="max_search_calls")
+            if max_search_raw is not None
+            else None
+        )
         parameter_rows = [
             row for row in (state.get("parameter_rows") or []) if isinstance(row, dict)
         ]
@@ -866,6 +955,7 @@ def build_agent_graph(
                 "answer_status": "needs_evidence",
                 "stop_reason": "empty_tool_calls",
                 "graph_steps": steps,
+                "search_calls": search_calls,
                 "pending_finish_reason": None,
                 "trace": [_trace("tools", "empty")],
             }
@@ -915,6 +1005,7 @@ def build_agent_graph(
                 "errors": protocol_errors,
                 "graph_steps": steps,
                 "tool_calls": tool_count,
+                "search_calls": search_calls,
                 "trace": [_trace("tools", "protocol_rejected", errors=protocol_errors)],
             }
 
@@ -931,12 +1022,17 @@ def build_agent_graph(
         illegal = False
         retrieval_ran = False
 
+        profile = state.get("tool_profile") or "full"
+        allowed_names = ALLOWED_TOOL_NAMES if profile == "full" else {
+            schema["function"]["name"] for schema in select_tool_schemas(profile)
+        }
         for call in validated:
             if tool_count >= max_tools:
                 return {
                     "status": "budget_exhausted",
                     "stop_reason": "max_tool_calls",
                     "tool_calls": tool_count,
+                    "search_calls": search_calls,
                     "graph_steps": steps,
                     "messages": messages,
                     "evidence_blocks": evidence,
@@ -950,7 +1046,7 @@ def build_agent_graph(
             call_id = call["id"]
             fn = call["function"]
             name = str(fn.get("name") or "")
-            if name not in ALLOWED_TOOL_NAMES:
+            if name not in allowed_names:
                 illegal = True
                 result = {
                     "ok": False,
@@ -976,7 +1072,13 @@ def build_agent_graph(
                     "tool": name,
                     "error": str(exc),
                     "error_type": "invalid_arguments",
+                    "recovery_hint": (
+                        "Resend a shorter, complete JSON object for this tool or call "
+                        "finish_answer concisely with already-retrieved evidence."
+                    ),
                 }
+                if "truncated" in str(exc).lower():
+                    result["truncated_json"] = True
                 messages.append(
                     {
                         "role": "tool",
@@ -986,6 +1088,36 @@ def build_agent_graph(
                 )
                 errors.append(str(exc))
                 tool_count += 1
+                continue
+
+            if (
+                name in _RETRIEVAL_TOOL_NAMES
+                and max_searches is not None
+                and search_calls >= max_searches
+            ):
+                result = {
+                    "ok": False,
+                    "tool": name,
+                    "error_type": "search_budget_reached",
+                    "search_budget_reached": True,
+                    "search_calls": search_calls,
+                    "max_search_calls": max_searches,
+                    "nudge": (
+                        "Search call cap reached. Do not search again; call "
+                        "read_case(kind='modeling_spec') if needed or call finish_answer / "
+                        "finish_needs_evidence immediately using already-retrieved evidence_ids."
+                    ),
+                }
+                tool_count += 1
+                retrieval_ran = True
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": call_id,
+                        "name": name,
+                        "content": json.dumps(result, ensure_ascii=False),
+                    }
+                )
                 continue
 
             key = action_idempotency_key(
@@ -1011,12 +1143,42 @@ def build_agent_graph(
                 )
                 action_results[key] = dict(result)
             tool_count += 1
+            if name in _RETRIEVAL_TOOL_NAMES:
+                search_calls += 1
+            new_only = []
+            if result.get("ok") and result.get("context_blocks"):
+                batch_ids = [
+                    b["evidence_id"] for b in result["context_blocks"] if b.get("evidence_id")
+                ]
+                new_only = [eid for eid in batch_ids if eid not in prior_id_set]
+            if result.get("idempotent_replay") or (
+                not new_only and name in {"search", "route_knowledge", "retrieve"}
+            ):
+                result["nudge"] = (
+                    "No new evidence returned (or duplicate query). Switch to English keywords "
+                    "/ hybrid search, or call finish_answer using already-retrieved evidence_ids."
+                )
+            if (
+                name in _RETRIEVAL_TOOL_NAMES
+                and max_searches is not None
+                and search_calls >= max(3, max_searches - 2)
+                and not result.get("nudge")
+            ):
+                remaining = max(0, max_searches - search_calls)
+                result["nudge"] = (
+                    f"Search budget: {search_calls}/{max_searches} used; {remaining} remaining. "
+                    "Converge now: call read_case(kind='modeling_spec') if needed, or call "
+                    "finish_answer / finish_needs_evidence using already-retrieved evidence_ids."
+                )
+            llm_result = format_tool_message_for_llm(
+                name, result, prior_evidence_ids=prior_id_set
+            )
             messages.append(
                 {
                     "role": "tool",
                     "tool_call_id": call_id,
                     "name": name,
-                    "content": json.dumps(result, ensure_ascii=False),
+                    "content": json.dumps(llm_result, ensure_ascii=False),
                 }
             )
 
@@ -1089,6 +1251,7 @@ def build_agent_graph(
             "parameter_rows": parameter_rows,
             "action_results": action_results,
             "tool_calls": tool_count,
+            "search_calls": search_calls,
             "seen_queries": seen,
             "no_progress_count": no_progress,
             "graph_steps": steps,

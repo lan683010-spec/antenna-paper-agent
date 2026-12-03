@@ -367,26 +367,26 @@ def test_f05_delivery_pack_refuses_missing_critical(make_workspace):
         ),
         encoding="utf-8",
     )
+    from antenna_agent.solve.executor import canonical_export_body_hash
+
+    export = {
+        "case_id": "C01",
+        "run_id": "none",
+        "owner": "antenna_agent.sparam_export",
+        "format": "antenna_agent.sparam_v1",
+        "frequency_unit": "GHz",
+        "frequencies": [10.0],
+        "port_order": ["P1"],
+        "reference_impedance_ohm": 50.0,
+        "s_ri": [[[[0.2, 0.0]]]],
+        "n_ports": 1,
+        "source_mode": "live",
+        "external_job_id": "live-job:test:1",
+        "spec_hash": "c" * 64,
+    }
+    export["data_hash"] = canonical_export_body_hash(export)
     (ws / "reports/development/solve_runs/C01/none_sparam.json").write_text(
-        json.dumps(
-            {
-                "case_id": "C01",
-                "run_id": "none",
-                "owner": "antenna_agent.sparam_export",
-                "format": "antenna_agent.sparam_v1",
-                "frequency_unit": "GHz",
-                "frequencies": [10.0],
-                "port_order": ["P1"],
-                "reference_impedance_ohm": 50.0,
-                "s_ri": [[[[0.2, 0.0]]]],
-                "n_ports": 1,
-                "source_mode": "live",
-                "data_hash": "b" * 64,
-                "external_job_id": "live-job:test:1",
-                "spec_hash": "c" * 64,
-            }
-        ),
-        encoding="utf-8",
+        json.dumps(export), encoding="utf-8"
     )
     pack2 = build_delivery_pack(
         ws,

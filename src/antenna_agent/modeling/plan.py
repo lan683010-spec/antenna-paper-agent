@@ -7,6 +7,9 @@ from typing import Any
 
 from antenna_agent.modeling.families import ALL_SCHEMA_OPERATIONS, SCHEMA_OPERATIONS
 
+from antenna_agent.modeling.universal_geometry import CREATE_TYPES
+from antenna_agent.modeling.universal_validation import analytic_entity, validate_universal_operations
+
 SUPPORTED_OPS = SCHEMA_OPERATIONS
 SUPPORTED_UNITS = frozenset({"mm", "um", "µm", "μm", "mil", "m", "cm", "in"})
 
@@ -31,6 +34,27 @@ def _is_finite_positive_number(value: Any) -> tuple[bool, str | None]:
             return False, "must be positive"
         return True, None
     return False, f"unsupported type {type(value).__name__}"
+
+
+def _is_finite_number(value: Any) -> bool:
+    return not isinstance(value, bool) and isinstance(value, (int, float)) and math.isfinite(float(value))
+
+
+def _valid_curve_coordinate(value: Any) -> bool:
+    if isinstance(value, str):
+        return bool(value.strip())
+    return _is_finite_number(value)
+
+
+def _valid_numeric_points(value: Any, *, minimum: int = 2) -> bool:
+    if not isinstance(value, list) or len(value) < minimum:
+        return False
+    return all(
+        isinstance(point, (list, tuple))
+        and len(point) == 3
+        and all(_is_finite_number(axis) for axis in point)
+        for point in value
+    )
 
 
 def build_modeling_plan(
@@ -107,7 +131,13 @@ def validate_modeling_plan(plan: dict[str, Any]) -> dict[str, Any]:
         entity_ids.append(eid)
         ent_type = str(ent.get("type") or "")
         size = ent.get("size") or {}
-        if ent_type == "cylinder":
+        if ent_type in CREATE_TYPES.values():
+            try:
+                analytic_entity(ent)
+            except (ValueError, KeyError, TypeError, OverflowError) as exc:
+                errors.append(f"entity {eid}: {exc}")
+                structure_ok = False
+        elif ent_type == "cylinder":
             for fld in ("radius", "height"):
                 ok, reason = _is_finite_positive_number(ent.get(fld))
                 if not ok:
@@ -118,6 +148,33 @@ def validate_modeling_plan(plan: dict[str, Any]) -> dict[str, Any]:
             if not ok:
                 errors.append(f"entity {eid} radius {reason}")
                 structure_ok = False
+        elif ent_type == "equation_curve":
+            for field in ("x_t", "y_t", "z_t"):
+                if not _valid_curve_coordinate(ent.get(field)):
+                    errors.append(f"entity {eid} {field} must be a non-empty expression or finite number")
+                    structure_ok = False
+            t_start, t_end = ent.get("t_start"), ent.get("t_end")
+            if not _is_finite_number(t_start) or not _is_finite_number(t_end):
+                errors.append(f"entity {eid} t_start/t_end must be finite numbers")
+                structure_ok = False
+            elif float(t_end) <= float(t_start):
+                errors.append(f"entity {eid} t_end must be greater than t_start")
+                structure_ok = False
+            num_points = ent.get("num_points")
+            if isinstance(num_points, bool) or not isinstance(num_points, int) or num_points < 0:
+                errors.append(f"entity {eid} num_points must be an integer >= 0")
+                structure_ok = False
+            if "sampled_points" in ent and not _valid_numeric_points(ent.get("sampled_points")):
+                errors.append(f"entity {eid} sampled_points must contain at least 2 finite 3D points")
+                structure_ok = False
+        elif ent_type == "polyline":
+            if not _valid_numeric_points(ent.get("points")):
+                errors.append(f"entity {eid} points must contain at least 2 finite 3D points")
+                structure_ok = False
+            for field in ("closed", "cover_surface"):
+                if field in ent and not isinstance(ent.get(field), bool):
+                    errors.append(f"entity {eid} {field} must be a boolean")
+                    structure_ok = False
         elif not size:
             warnings.append(f"entity {eid} missing size")
             info_complete = False
@@ -131,8 +188,8 @@ def validate_modeling_plan(plan: dict[str, Any]) -> dict[str, Any]:
         ):
             warnings.append(f"entity {eid} missing material")
             info_complete = False
-        elif ent_type in {"rectangle", "circle"} and ent.get("material") in (None, ""):
-            # Port sheets and Perfect-E sheets may omit volume material intentionally.
+        elif ent_type in {"rectangle", "circle", "equation_curve", "polyline", "equation_surface", "resistor_sheet"} and ent.get("material") in (None, ""):
+            # Curves, port sheets, resistor sheets, and Perfect-E sheets may omit volume material.
             pass
         elif not ent.get("material") and ent_type not in {"rectangle", "circle"}:
             warnings.append(f"entity {eid} missing material")
@@ -183,6 +240,20 @@ def validate_modeling_plan(plan: dict[str, Any]) -> dict[str, Any]:
         if name not in ALL_SCHEMA_OPERATIONS:
             errors.append(f"unknown operation: {name!r}")
             structure_ok = False
+        elif name == "set_design_variable" and (
+            not isinstance(op.get("name"), str)
+            or not op.get("name", "").strip()
+            or not isinstance(op.get("expression"), (str, int, float))
+            or isinstance(op.get("expression"), bool)
+            or not str(op.get("expression")).strip()
+        ):
+            errors.append("set_design_variable requires non-empty name and expression")
+            structure_ok = False
+
+    universal_errors = validate_universal_operations(plan)
+    if universal_errors:
+        errors.extend(universal_errors)
+        structure_ok = False
 
     extensions_pending: list[str] = []
     if "variables" in plan and plan.get("variables") is not None:

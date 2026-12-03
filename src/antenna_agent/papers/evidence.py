@@ -37,6 +37,14 @@ _SUPPORTED_UNITS = (
     "mhz",
     "deg",
     "°",
+    "ohm",
+    "Ω",
+    "kohm",
+    "kΩ",
+    "mohm",
+    "mΩ",
+    "pf",
+    "nh",
 )
 _UNIT_ALT = "|".join(re.escape(u) for u in _SUPPORTED_UNITS)
 
@@ -151,7 +159,7 @@ def resolve_symbol_patterns(
     if alias_config:
         for key, aliases in alias_config.items():
             merged[key] = list(aliases)
-    wanted = symbols or list(merged)
+    wanted = list(merged) if symbols is None else list(symbols)
     out: dict[str, re.Pattern[str]] = {}
     for symbol in wanted:
         aliases = merged.get(symbol) or [re.escape(symbol)]
@@ -163,11 +171,8 @@ def _normalize_unit(unit: str | None) -> str | None:
     if unit is None:
         return None
     u = unit.strip().lower().replace("µ", "u").replace("μ", "u")
-    if u == "um":
-        return "um"
-    if u == "°":
-        return "deg"
-    return u
+    aliases = {"°": "deg", "ω": "ohm", "kω": "kohm", "mω": "mohm"}
+    return aliases.get(u, u)
 
 
 def _parse_number(raw: str) -> float | None:
@@ -194,6 +199,9 @@ _FREQ_TO_MHZ = {
     "mhz": 1.0,
     "ghz": 1000.0,
 }
+_RESISTANCE_TO_OHM = {"ohm": 1.0, "kohm": 1000.0, "mohm": 0.001}
+_CAPACITANCE_TO_PF = {"pf": 1.0}
+_INDUCTANCE_TO_NH = {"nh": 1.0}
 
 
 def _to_common_quantity(value: float, unit: str) -> tuple[float, str] | None:
@@ -201,6 +209,12 @@ def _to_common_quantity(value: float, unit: str) -> tuple[float, str] | None:
         return value * _LENGTH_TO_MM[unit], "length_mm"
     if unit in _FREQ_TO_MHZ:
         return value * _FREQ_TO_MHZ[unit], "freq_mhz"
+    if unit in _RESISTANCE_TO_OHM:
+        return value * _RESISTANCE_TO_OHM[unit], "resistance_ohm"
+    if unit in _CAPACITANCE_TO_PF:
+        return value * _CAPACITANCE_TO_PF[unit], "capacitance_pf"
+    if unit in _INDUCTANCE_TO_NH:
+        return value * _INDUCTANCE_TO_NH[unit], "inductance_nh"
     return None
 
 
@@ -325,6 +339,47 @@ def _assignment_trailing_ok(trailing: str, *, had_unit: bool) -> bool:
             return False
     # Whitespace then prose / more sentence content.
     return bool(re.match(r"^\s+\S", trailing))
+
+
+_DISCOVERY_SYMBOL = re.compile(
+    r"(?<![A-Za-z0-9_])(?P<symbol>[A-Za-z](?:[A-Za-z0-9]*(?:_[A-Za-z0-9]+)*)?)"
+    r"(?![A-Za-z0-9_])(?=\s*=)"
+)
+_DISCOVERY_STOPWORDS = frozenset({"is", "at", "in", "of", "to", "for"})
+_DISCOVERY_LABEL_PREFIX = re.compile(
+    r"(?i)(?:fig(?:ure)?\.?|table|p(?:age)?\.?|eq(?:uation)?\.?|ref(?:erence)?\.?)\s*$"
+)
+
+
+def discover_candidate_symbols(
+    pages: list[dict[str, Any]], *, max_symbols: int = 40
+) -> list[str]:
+    """Discover explicitly assigned ASCII parameter names in first-appearance order."""
+    if type(max_symbols) is not int or max_symbols < 1:
+        raise ValueError("max_symbols must be a positive integer")
+    discovered: list[str] = []
+    seen: set[str] = set()
+    for page in pages:
+        text = page.get("text") or ""
+        if not isinstance(text, str):
+            continue
+        norm = text.replace("\r\n", "\n")
+        for match in _DISCOVERY_SYMBOL.finditer(norm):
+            symbol = match.group("symbol")
+            folded = symbol.casefold()
+            if folded in seen or folded in _DISCOVERY_STOPWORDS:
+                continue
+            prefix = norm[max(0, match.start() - 16) : match.start()]
+            if _DISCOVERY_LABEL_PREFIX.search(prefix):
+                continue
+            symbol_match = re.match(r"[A-Za-z](?:[A-Za-z0-9]*(?:_[A-Za-z0-9]+)*)?", symbol)
+            if symbol_match is None or _extract_assignment(norm, match) is None:
+                continue
+            seen.add(folded)
+            discovered.append(symbol)
+            if len(discovered) >= max_symbols:
+                return discovered
+    return discovered
 
 
 def find_symbol_mentions(
@@ -911,15 +966,28 @@ def build_parameter_evidence_table(
     chunks: list[Any] | None = None,
     processing_version: str | None = None,
 ) -> dict[str, Any]:
+    if symbols is not None:
+        selected_symbols = symbols
+        symbol_mode = "explicit"
+    elif case_id == "C01":
+        selected_symbols = None
+        symbol_mode = "c01_default"
+    else:
+        selected_symbols = discover_candidate_symbols(pages)
+        symbol_mode = "auto_discovered"
     mentions = find_symbol_mentions(
-        pages, symbols=symbols, alias_config=alias_config
+        pages, symbols=selected_symbols, alias_config=alias_config
     )
     by_symbol: dict[str, list[dict[str, Any]]] = {}
     for hit in mentions:
         by_symbol.setdefault(hit["symbol"], []).append(hit)
 
     rows: list[dict[str, Any]] = []
-    requested = symbols or list(resolve_symbol_patterns(alias_config=alias_config))
+    requested = selected_symbols or (
+        []
+        if symbol_mode == "auto_discovered" and not selected_symbols
+        else list(resolve_symbol_patterns(alias_config=alias_config))
+    )
     for symbol in sorted(set(requested) | set(by_symbol)):
         hits = by_symbol.get(symbol) or []
         if not hits:
@@ -1107,11 +1175,41 @@ def build_parameter_evidence_table(
             if isinstance(p, dict) and p.get("source_hash")
         }
     )
+    total_symbols = len(rows)
+    bound_count = sum(bool(row.get("candidates")) for row in rows)
+    bound_ratio = bound_count / total_symbols if total_symbols else 0.0
+    table_or_image_hint = any(
+        re.search(r"(?i)\bTable\s+(?:I|1)\b|\bFig\.", str(page.get("text") or ""))
+        or bool(page.get("has_images") or page.get("images") or page.get("image_count"))
+        for page in pages
+        if isinstance(page, dict)
+    )
+    extraction_diagnostics = {
+        "symbol_mode": symbol_mode,
+        "symbol_discovery": (
+            "auto_empty"
+            if symbol_mode == "auto_discovered" and not selected_symbols
+            else symbol_mode
+        ),
+        "total_symbols": total_symbols,
+        "bound_count": bound_count,
+        "bound_ratio": bound_ratio,
+        "table_or_image_hint": table_or_image_hint,
+        "vision_recommended": bool(
+            table_or_image_hint
+            and (
+                total_symbols == 0
+                or bound_ratio < 0.25
+                or (symbol_mode == "auto_discovered" and bound_count < 4)
+            )
+        ),
+    }
     return {
         "case_id": case_id,
         "schema_version": 2,
         "language": "zh-CN",
         "rows": rows,
+        "extraction_diagnostics": extraction_diagnostics,
         "doubt_issues": doubts,
         "source_hashes": source_hashes,
         "processing_version": processing_version,

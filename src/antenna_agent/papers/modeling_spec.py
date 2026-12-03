@@ -14,6 +14,7 @@ from typing import Any
 MODELING_SPEC_SCHEMA = "paper_modeling_spec_v1"
 ALLOWED_PROVENANCES = frozenset({"paper_explicit", "derived", "engineering_assumption", "unknown"})
 LENGTH_UNITS = {"mm": 1.0, "cm": 10.0, "m": 1000.0, "um": 0.001, "µm": 0.001, "mil": 0.0254, "in": 25.4}
+EXTENSION_UNITS = frozenset({"ohm", "kohm", "nH", "uH", "pF", "fF", "1/mm", "1/m", "deg", "dimensionless"})
 REQUIRED_KEYS = frozenset({
     "schema_version", "case_id", "source_pdf", "source_sha256", "extractor",
     "antenna_type", "frequency_band_ghz", "target_metrics", "stackup",
@@ -69,8 +70,16 @@ def validate_modeling_spec(spec: dict) -> dict:
                     errors.append(f"{path}: invalid provenance")
                 if provenance == "paper_explicit" and not (isinstance(obj.get("source_ref"), str) and obj["source_ref"].strip()):
                     errors.append(f"{path}: paper_explicit requires source_ref")
-            if "unit" in obj and (not isinstance(obj["unit"], str) or obj["unit"] not in LENGTH_UNITS):
-                errors.append(f"{path}: invalid length unit")
+            if "unit" in obj:
+                extended = path.startswith((
+                    "spec.curve_equations",
+                    "spec.curve_definitions",
+                    "spec.lumped_elements",
+                    "spec.raw_vision_tables",
+                ))
+                allowed_units = EXTENSION_UNITS | LENGTH_UNITS.keys() if extended else LENGTH_UNITS
+                if not isinstance(obj["unit"], str) or obj["unit"] not in allowed_units:
+                    errors.append(f"{path}: invalid {'extended' if extended else 'length'} unit")
             for key, value in obj.items():
                 if not isinstance(key, str):
                     errors.append(f"{path}: object keys must be strings")

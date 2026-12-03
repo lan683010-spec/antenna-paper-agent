@@ -44,7 +44,7 @@ def load_hfss_config(path: Path) -> dict[str, Any]:
         "new_desktop": bool(raw["new_desktop"]),
         "student_version": bool(raw["student_version"]),
         "source_project": raw["source_project"],
-        "bridge_python": raw.get("bridge_python"),
+        "bridge_python": raw.get("bridge_python") or raw.get("hfss_interpreter"),
         "build_via_bridge": bool(raw.get("build_via_bridge", False)),
         "design_name": raw.get("design_name"),
         "path_alias": path_alias,

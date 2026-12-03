@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import html
 import json
+import posixpath
+import re
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from antenna_agent.paths import PathSafetyError, resolve_under_workspace
-from antenna_agent.report_io import write_new_json_file
+from antenna_agent.report_io import write_new_json_file, write_new_text_file
 from antenna_agent.solve.records import load_run_record, run_record_rel
-
 
 def _event_log(record: dict[str, Any]) -> list[dict[str, Any]]:
     """Action-oriented events (not just created/updated snapshots)."""
@@ -92,6 +94,21 @@ def inspect_run(
     export_data: dict[str, Any] | None = None
     metrics_table: list[dict[str, Any]] = []
     chart_info = None
+    charts: list[dict[str, Any]] = []
+    chart_errors: list[str] = []
+    chart_base = f"reports/development/inspect/{case_id}/{run_id}"
+
+    def add_chart(writer, data: dict[str, Any], **options: Any) -> dict[str, Any] | None:
+        try:
+            chart = writer(workspace, data, **options)
+            if chart["ok"]:
+                charts.append(chart)
+                return chart
+            chart_errors.append(f"{options['rel']}: {chart.get('errors')}")
+        except (OSError, ValueError) as exc:
+            chart_errors.append(f"{options['rel']}: {exc}")
+        return None
+
     export_rel = record.get("export_rel")
     if export_rel:
         try:
@@ -119,43 +136,82 @@ def inspect_run(
                 if claimed != recomputed:
                     export_error = "export data_hash tampered (claimed != recomputed)"
                 elif data.get("port_order") and data.get("frequencies"):
-                    from antenna_agent.metrics.indicators import reflection_db
+                    from antenna_agent.metrics.indicators import coupling_db, reflection_db
 
-                    port0 = data["port_order"][0]
-                    for f in data["frequencies"]:
-                        try:
-                            m = reflection_db(data, port=port0, frequency=float(f))
+                    port0, *other_ports = data["port_order"]
+                    pairs = [("reflection_db", port0, reflection_db, {"port": port0})]
+                    pairs.extend(
+                        ("coupling_db", f"{port0}->{port}", coupling_db, {"port_i": port0, "port_j": port})
+                        for port in other_ports
+                    )
+                    for metric, label, compute, options in pairs:
+                        for index, frequency in enumerate(data["frequencies"]):
+                            result = compute(data, freq_index=index, **options)
                             metrics_table.append(
                                 {
-                                    "metric": "reflection_db",
-                                    "port": port0,
-                                    "frequency": f,
-                                    "value_db": m.get("value_db"),
-                                    "ok": m.get("ok"),
+                                    "metric": metric,
+                                    "port": label,
+                                    "frequency": frequency,
+                                    "value_db": result.get("value_db"),
+                                    "ok": result["ok"],
+                                    **({"errors": result["errors"]} if result.get("errors") else {}),
                                 }
                             )
-                        except Exception as exc:  # noqa: BLE001
-                            metrics_table.append(
-                                {
-                                    "metric": "reflection_db",
-                                    "port": port0,
-                                    "frequency": f,
-                                    "error": str(exc),
-                                    "ok": False,
-                                }
-                            )
-                    if write_chart and not export_error:
-                        from antenna_agent.solve.charts import write_reflection_chart
+                    if write_chart:
+                        from antenna_agent.solve.charts import write_coupling_chart, write_reflection_chart
 
-                        chart_info = write_reflection_chart(
-                            workspace,
-                            data,
-                            port=port0,
-                            rel=f"reports/development/inspect/{case_id}/{run_id}_s11.svg",
+                        chart_info = add_chart(
+                            write_reflection_chart, data, port=port0, rel=f"{chart_base}_s11.svg"
                         )
+                        for index, port in enumerate(other_ports, start=2):
+                            labels = f"{port0}_{port}"
+                            suffix = labels if re.fullmatch(r"[\w.-]+", labels) else f"s1_{index}"
+                            add_chart(
+                                write_coupling_chart, data, port_i=port0, port_j=port,
+                                rel=f"{chart_base}_{suffix}.svg",
+                            )
         except Exception as exc:  # noqa: BLE001
             export_error = f"export read failed: {type(exc).__name__}: {exc}"
-    blocked = []
+    from antenna_agent.experiments.verified_results import farfield_export_rel
+    from antenna_agent.metrics.pattern import (
+        extract_farfield_payload,
+        farfield_data_hash,
+        summarize_farfield_metrics,
+        validate_farfield_dataset,
+    )
+
+    farfield_summary = None
+    farfield_error = None
+    recorded_farfield = record.get("farfield_rel")
+    farfield_rel = recorded_farfield or farfield_export_rel(case_id, run_id)
+    try:
+        path = resolve_under_workspace(workspace, farfield_rel)
+        if path.is_file():
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            farfield = extract_farfield_payload(raw)
+            check = validate_farfield_dataset(farfield)
+            if not check["ok"]:
+                raise ValueError("; ".join(check["errors"]))
+            if farfield.get("run_id") not in (None, run_id):
+                raise ValueError("farfield run_id mismatch")
+            if "data_hash" in farfield and farfield["data_hash"] != farfield_data_hash(farfield):
+                raise ValueError("farfield data_hash mismatch")
+            summary = summarize_farfield_metrics(farfield, case_id=case_id)
+            if not summary["ok"]:
+                raise ValueError("; ".join(summary["errors"]))
+            farfield_summary = summary
+            if write_chart and check["n_cuts"]:
+                from antenna_agent.solve.charts import write_farfield_chart
+
+                add_chart(write_farfield_chart, farfield, rel=f"{chart_base}_farfield.svg")
+        elif recorded_farfield:
+            farfield_error = f"farfield export missing: {farfield_rel}"
+    except (OSError, ValueError, TypeError) as exc:
+        farfield_error = f"farfield export refused: {exc}"
+
+    blocked = [*chart_errors]
+    if farfield_error:
+        blocked.append(farfield_error)
     if export_error:
         blocked.append(export_error)
     if record.get("state") in {"failed", "unknown", "cancelled"}:
@@ -181,6 +237,9 @@ def inspect_run(
         "export_error": export_error,
         "metrics_table": metrics_table,
         "chart": chart_info,
+        "charts": charts,
+        "farfield": farfield_summary,
+        "farfield_error": farfield_error,
         "blocked": blocked,
         "readonly": True,
         "note": "inspect-run is readonly; HTML must not trigger solve/cancel/delete",
@@ -239,6 +298,7 @@ def render_inspect_html(
     selection: dict[str, Any] | None = None,
     experiment_plan: dict[str, Any] | None = None,
     preflight: dict[str, Any] | None = None,
+    html_rel: str | None = None,
 ) -> str:
     """Offline HTML with tables/events/charts — no action controls."""
     title = f"inspect {payload.get('case_id')}/{payload.get('run_id') or 'case'}"
@@ -251,7 +311,8 @@ def render_inspect_html(
         warn += f"<p class='err'>blocked: {html.escape(str(b))}</p>"
     export = payload.get("export") or {}
     synthetic = ""
-    if export.get("source_mode") in {"scripted", "mock", "touchstone"}:
+    farfield = payload.get("farfield") or {}
+    if farfield.get("synthetic") or export.get("source_mode") in {"scripted", "mock", "touchstone"}:
         synthetic = (
             "<p class='syn'>SYNTHETIC / SCRIPTED / IMPORT — not a live HFSS pass</p>"
         )
@@ -316,15 +377,34 @@ def render_inspect_html(
             f"</ul>"
         )
 
-    chart = payload.get("chart") or {}
-    chart_html = ""
-    if chart.get("svg_rel"):
-        chart_html = (
-            f"<h2>Chart</h2><p>SVG: <code>{html.escape(chart['svg_rel'])}</code> "
-            f"data: <code>{html.escape(str(chart.get('data_rel')))}</code></p>"
-            f"<object type='image/svg+xml' data='{html.escape(Path(chart['svg_rel']).name)}' "
-            f"width='640' height='360'>SVG</object>"
+    farfield_html = ""
+    if farfield:
+        from antenna_agent.metrics.pattern import FARFIELD_SCALAR_KEYS
+
+        rows = []
+        for key in (*FARFIELD_SCALAR_KEYS, "frequency_ghz", "beam_peak_theta_deg",
+                    "beam_peak_phi_deg", "available_cuts", "source_mode"):
+            value = farfield.get(key)
+            label = "unavailable" if value is None else str(value)
+            rows.append(f"<tr><td>{key}</td><td>{html.escape(label)}</td></tr>")
+        farfield_html = (
+            "<h2>Far-field summary</h2><table><tr><th>Metric</th><th>Value</th></tr>"
+            + "".join(rows) + "</table>"
         )
+
+    chart_html = []
+    for chart in payload.get("charts") or [payload.get("chart") or {}]:
+        svg = chart.get("svg") or chart.get("svg_rel")
+        if not svg:
+            continue
+        svg = str(svg).replace("\\", "/")
+        link = posixpath.relpath(svg, posixpath.dirname(html_rel) or ".") if html_rel else posixpath.basename(svg)
+        chart_html.append(
+            f"<h3>{html.escape(str(chart.get('chart_kind') or 'Reflection'))}</h3>"
+            f"<p><code>{html.escape(svg)}</code></p>"
+            f"<img src='{html.escape(quote(link))}' width='640' height='360' alt='Metric chart'>"
+        )
+    charts_section = "<h2>Charts</h2>" + "".join(chart_html) if chart_html else ""
 
     raw = html.escape(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True))
     return f"""<!DOCTYPE html>
@@ -358,7 +438,8 @@ code {{ font-family: Consolas, monospace; font-size: 0.85rem; }}
 <table><tr><th>event</th><th>detail</th></tr>{events_rows}</table>
 <h2>Metrics</h2>
 <table><tr><th>metric</th><th>port</th><th>f</th><th>dB</th><th>ok</th></tr>{metrics_rows}</table>
-{chart_html}
+{farfield_html}
+{charts_section}
 {sel_html}
 {plan_html}
 <details><summary>Raw JSON</summary><pre class="fold">{raw}</pre></details>
@@ -382,25 +463,28 @@ def write_inspect_html(
     path = resolve_under_workspace(workspace, out_rel)
     path.parent.mkdir(parents=True, exist_ok=True)
     # Ensure chart exists when export present.
-    if payload.get("has_export_data") and not payload.get("chart"):
+    if (payload.get("has_export_data") or payload.get("farfield")) and not payload.get("charts"):
         refreshed = inspect_run(
             workspace,
             case_id=case_id,
             run_id=str(run_id),
             write_chart=True,
         )
-        payload = {**payload, **{k: refreshed.get(k) for k in ("chart", "metrics_table")}}
+        if refreshed.get("ok"):
+            fields = ("chart", "charts", "metrics_table", "farfield", "farfield_error", "blocked")
+            payload = {**payload, **{k: refreshed.get(k) for k in fields}}
     text = render_inspect_html(
         payload,
         selection=selection,
         experiment_plan=experiment_plan,
         preflight=preflight,
+        html_rel=out_rel.replace("\\", "/"),
     )
     if path.exists():
         if path.read_text(encoding="utf-8") == text:
             return {"ok": True, "reused": True, "rel": out_rel.replace("\\", "/")}
         raise PathSafetyError(f"inspect html occupied with different content: {out_rel}")
-    path.write_text(text, encoding="utf-8")
+    write_new_text_file(path, text)
     meta_rel = out_rel.replace(".html", ".json")
     meta_path = resolve_under_workspace(workspace, meta_rel)
     if not meta_path.exists():
@@ -411,4 +495,5 @@ def write_inspect_html(
         "rel": out_rel.replace("\\", "/"),
         "meta_rel": meta_rel.replace("\\", "/"),
         "chart": payload.get("chart"),
+        "charts": payload.get("charts", []),
     }

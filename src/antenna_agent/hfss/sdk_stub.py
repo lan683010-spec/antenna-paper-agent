@@ -259,6 +259,40 @@ class SdkStubBackend:
             "errors": [f"setup {name!r} not found after reopen"],
         }
 
+    def create_setup_and_sweep(
+        self, *, setup_name: str, sweep_name: str = "Sweep1",
+        save_fields: bool = False, save_rad_fields: bool = False,
+        infinite_sphere: dict[str, Any] | bool = False, **options: Any,
+    ) -> dict[str, Any]:
+        from antenna_agent.hfss.farfield import sphere_options
+
+        if not (self._hfss is not None and self._owned):
+            return {"ok": False, "errors": ["open a work copy before creating a setup"]}
+        self._hfss.setups = [setup for setup in self._hfss.setups if setup.name != setup_name]
+        self._hfss.setups.append(_StubSetup(name=setup_name, analyze_result=self.analyze_result))
+        if setup_name not in self.setups_named:
+            self.setups_named.append(setup_name)
+        result = {
+            "ok": True, "hfss_solved": False, "source_mode": "sdk_stub", "synthetic": True,
+            "setup_name": setup_name, "sweep_name": sweep_name, **options,
+            "save_fields": save_fields, "save_rad_fields": save_rad_fields,
+        }
+        if infinite_sphere:
+            result["infinite_sphere"] = {"name": sphere_options(infinite_sphere)["name"], "created": True}
+        return result
+
+    def export_farfield(
+        self, *, setup_name: str | None = None, sweep_name: str | None = None,
+        sphere_name: str = "InfiniteSphere1", frequency_ghz: float | None = None,
+        principal_phi_deg: tuple[float, ...] = (0.0, 90.0),
+    ) -> dict[str, Any]:
+        from antenna_agent.hfss.farfield import synthetic_farfield
+
+        return synthetic_farfield(
+            source_mode="sdk_stub", setup_name=setup_name, sweep_name=sweep_name,
+            sphere_name=sphere_name, frequency_ghz=frequency_ghz, principal_phi_deg=principal_phi_deg,
+        )
+
     def export_sparams(
         self,
         *,

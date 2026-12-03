@@ -1,9 +1,7 @@
 """Session settings & read-only environment probe for the local Web Console UI.
 
 Security guarantees:
-- API keys entered in the UI are saved in the current user's local app-data file
-  until that provider's key is manually cleared. They are not written into the
-  workspace, not returned by any GET/POST endpoint, and not printed.
+- UI credentials stay in session memory. Provider profiles persist without keys.
 - No packages, models, or binaries are ever downloaded automatically; probes are
   strictly read-only.
 """
@@ -147,6 +145,7 @@ class UISettingsStore:
         self._lock = threading.RLock()
         self._workspace = normalize_workspace(workspace)
         self._settings = _LLMProfile()
+        self._session_keys: dict[str, str] = {}
         self._hfss_non_graphical = True
         path = Path(secret_store_path) if secret_store_path is not None else default_saved_key_path()
         self._secret_store_path = path.expanduser().resolve()
@@ -159,7 +158,11 @@ class UISettingsStore:
         self._usage_cost_cny: float = 0.0
         self._usage_has_unknown_pricing: bool = False
         try:
-            _, active, profiles = self._read_secret_store()
+            if self._secret_store_path.is_file():
+                with self._secret_store_write_lock():
+                    _, active, profiles = self._read_secret_store(redact_legacy=True)
+            else:
+                active = None
             if active is not None:
                 self._settings = profiles[active]
         except LocalKeyStoreError:
@@ -378,7 +381,8 @@ class UISettingsStore:
                             self._validate_profile(profile, (key,))
                     keys[env_name] = key
                 profiles[env_name] = candidate
-                self._save_secret_store(keys, candidate, profiles)
+                self._save_secret_store(candidate, profiles)
+                self._session_keys = keys
         except OSError:
             raise LocalKeyStoreError("无法保存本机 API Key 文件，请检查存储路径和权限后重试。") from None
         self._settings = candidate
@@ -411,16 +415,16 @@ class UISettingsStore:
         )
 
     def _read_secret_store(
-        self,
+        self, *, redact_legacy: bool = False,
     ) -> tuple[dict[str, str], Optional[str], dict[str, _LLMProfile]]:
         try:
             try:
                 raw = json.loads(self._secret_store_path.read_text(encoding="utf-8"))
             except FileNotFoundError:
-                return {}, None, {}
+                return self._session_keys.copy(), None, {}
             if not isinstance(raw, dict) or raw.get("schema_version") != 1:
                 raise ValueError("invalid saved key file")
-            keys = raw["keys"]
+            keys = raw.get("keys", {})
             if not isinstance(keys, dict) or any(
                 not _ENV_NAME_RE.fullmatch(name) or not isinstance(value, str) or not value.strip()
                 for name, value in keys.items()
@@ -436,7 +440,9 @@ class UISettingsStore:
                 if name != profile.llm_api_key_env:
                     raise ValueError("invalid saved provider name")
                 self._validate_profile(profile, tuple(keys.values()))
-            return keys, active.llm_api_key_env, profiles
+            if redact_legacy and "keys" in raw:
+                self._save_secret_store(active, profiles)
+            return self._session_keys.copy(), active.llm_api_key_env, profiles
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
             raise LocalKeyStoreError("无法读取本机 API Key 文件，原文件已保留。") from None
 
@@ -458,13 +464,12 @@ class UISettingsStore:
             yield
 
     def _save_secret_store(
-        self, keys: dict[str, str], active: _LLMProfile, profiles: dict[str, _LLMProfile]
+        self, active: _LLMProfile, profiles: dict[str, _LLMProfile]
     ) -> None:
         path = self._secret_store_path
         payload = {
             "schema_version": 1,
             **active.for_file(),
-            "keys": keys,
             "profiles": {
                 name: profile.for_file()
                 for name, profile in profiles.items()
@@ -535,7 +540,7 @@ class UISettingsStore:
             has_mem = s.llm_api_key_env in keys
             has_env = bool(os.environ.get(s.llm_api_key_env, "").strip())
             if has_mem:
-                key_source = "saved"
+                key_source = "memory"
             elif has_env:
                 key_source = "env"
             else:

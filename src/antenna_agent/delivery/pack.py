@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import json
+import os
+from contextlib import ExitStack
 
 from antenna_agent.hashing import sha256_file
 import shutil
 import time
 import zipfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from antenna_agent.experiments.ranking import keep_top_k
 from antenna_agent.paths import resolve_under_workspace
@@ -51,10 +53,35 @@ def write_top3_index(
     return {"ok": True, "rel": rel.replace("\\", "/"), "selection": sel}
 
 
+def _ledger_error(workspace: Path | None, data: dict[str, Any], kind: str) -> str | None:
+    from antenna_agent.experiments.verified_results import resolve_verified_export
+    from antenna_agent.solve.records import load_run_record
+
+    case_id, run_id = data.get("case_id"), data.get("run_id")
+    if workspace is None or not case_id or not run_id:
+        return None
+    try:
+        record = load_run_record(workspace, case_id=case_id, run_id=run_id)
+        if record is None:
+            return None
+        if record.get("state") != "succeeded" or record.get("mode_executed") not in {"live", "replay"}:
+            return f"{kind}_ledger_state_or_mode_mismatch"
+        if kind == "sparam":
+            resolved = resolve_verified_export(workspace, case_id=case_id, run_id=run_id)
+            if not resolved.get("ledger_verified") or resolved["data_hash"] != data["data_hash"]:
+                return "sparam_ledger_hash_mismatch"
+        elif record.get("farfield_data_hash") != data["data_hash"]:
+            return "farfield_ledger_hash_mismatch"
+    except (ValueError, OSError, TypeError):
+        return f"{kind}_ledger_invalid"
+    return None
+
+
 def _artifact_quality(
     path: Path,
     *,
     kind: str,
+    workspace: Path | None = None,
     expected_case_id: str | None = None,
     expected_run_id: str | None = None,
     delivery_type: str = "case_complete",
@@ -246,7 +273,7 @@ def _artifact_quality(
                 "sha256": digest,
             }
         source_mode = str(data.get("source_mode") or "").lower()
-        if complete and source_mode in {"scripted", "mock", "synthetic", ""}:
+        if complete and source_mode not in {"live", "replay"}:
             return {
                 "present": True,
                 "usable": False,
@@ -257,7 +284,7 @@ def _artifact_quality(
             }
         if complete:
             owner = str(data.get("owner") or "")
-            if "antenna_agent" not in owner:
+            if owner != "antenna_agent.sparam_export":
                 return {
                     "present": True,
                     "usable": False,
@@ -273,6 +300,15 @@ def _artifact_quality(
                     "bytes": size,
                     "sha256": digest,
                 }
+            from antenna_agent.solve.executor import canonical_export_body_hash
+
+            reason = None
+            if canonical_export_body_hash(data) != data["data_hash"]:
+                reason = "sparam_data_hash_mismatch"
+            else:
+                reason = _ledger_error(workspace, data, kind)
+            if reason:
+                return {"present": True, "usable": False, "reason": reason, "bytes": size, "sha256": digest}
             # Live string alone insufficient — require export/job attestation.
             if not (
                 data.get("external_job_id")
@@ -307,6 +343,15 @@ def _artifact_quality(
                 "bytes": size,
                 "sha256": digest,
             }
+    if kind in {"farfield", "svg", "pdf"}:
+        reason = _rich_artifact_error(
+            path, kind=kind, size=size, complete=complete, identity_error=_identity_ok, workspace=workspace
+        )
+        quality = {
+            "present": True, "usable": reason is None, "bytes": size,
+            "sha256": digest, "kind": kind,
+        }
+        return {**quality, "reason": reason} if reason else quality
     if kind == "aedt":
         if size < 64:
             return {
@@ -421,6 +466,94 @@ def _artifact_quality(
     return {"present": True, "usable": True, "bytes": size, "sha256": digest}
 
 
+def _rich_artifact_error(
+    path: Path,
+    *,
+    kind: str,
+    size: int,
+    complete: bool,
+    identity_error: Callable[..., str | None],
+    workspace: Path | None,
+) -> str | None:
+    if kind == "svg":
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            return "svg_unreadable"
+        return None if "<svg" in text and "</svg>" in text else "svg_missing_document"
+    if kind == "pdf":
+        if size < 64:
+            return "pdf_too_small"
+        try:
+            data = path.read_bytes()
+        except OSError:
+            return "pdf_unreadable"
+        return None if data.startswith(b"%PDF-") and b"%%EOF" in data else "pdf_invalid_signature"
+
+    from antenna_agent.metrics.pattern import (
+        FARFIELD_LIVE_SOURCE_MODES,
+        FARFIELD_EXPORT_OWNER,
+        extract_farfield_payload,
+        farfield_data_hash,
+        farfield_is_synthetic,
+        validate_farfield_dataset,
+    )
+
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "farfield_unreadable"
+    if not isinstance(data, dict):
+        return "farfield_json_not_object"
+    data = extract_farfield_payload(data) or data
+    bad_id = identity_error(data, require_case=complete, require_run=complete)
+    if bad_id:
+        return bad_id
+    check = validate_farfield_dataset(data)
+    if not check["ok"]:
+        return "farfield_invalid:" + ",".join(check["errors"])
+    claimed = data.get("data_hash")
+    if claimed is not None and claimed != farfield_data_hash(data):
+        return "farfield_data_hash_mismatch"
+    if complete:
+        if farfield_is_synthetic(data) or data.get("source_mode") not in FARFIELD_LIVE_SOURCE_MODES:
+            return "farfield_source_mode_not_live"
+        if data.get("owner") != FARFIELD_EXPORT_OWNER:
+            return "farfield_missing_export_owner"
+        if not claimed:
+            return "farfield_missing_data_hash"
+        if not any(data.get(key) for key in ("external_job_id", "spec_hash")):
+            return "farfield_missing_export_attestation"
+        return _ledger_error(workspace, data, kind)
+    return None
+
+
+def _kind(rel: str) -> str:
+    name = rel.lower()
+    if name.endswith("_sparam.json"):
+        return "sparam"
+    if name.endswith("_farfield.json"):
+        return "farfield"
+    return {
+        ".md": "markdown", ".html": "html", ".aedt": "aedt", ".svg": "svg", ".pdf": "pdf",
+    }.get(Path(name).suffix, "json")
+
+
+def default_delivery_rels(case_id: str, run_id: str | None, *, require_farfield: bool = False) -> list[str]:
+    rid = run_id or "run"
+    rels = [
+        f"reports/development/cases/{case_id}/W10_baseline_draft.md",
+        f"reports/development/cases/{case_id}/parameter_evidence.json",
+        f"reports/development/cases/{case_id}/geometry_mapping.json",
+        f"reports/development/pipeline/{case_id}/{rid}_summary.json",
+        f"reports/development/inspect/{case_id}/{rid}.html",
+        f"reports/development/solve_runs/{case_id}/{rid}_sparam.json",
+    ]
+    if require_farfield:
+        rels.append(f"reports/development/solve_runs/{case_id}/{rid}_farfield.json")
+    return rels
+
+
 def build_delivery_pack(
     workspace: Path,
     *,
@@ -432,36 +565,20 @@ def build_delivery_pack(
     require_critical: bool = True,
     require_native_project: bool = True,
     require_sparam: bool = True,
+    require_farfield: bool = False,
     make_relocatable: bool = False,
     delivery_type: str = "case_complete",
 ) -> dict[str, Any]:
     """Assemble delivery checklist; empty placeholders never yield delivery_complete."""
     checklist: list[dict[str, Any]] = []
     rid = run_id or "run"
-    default_rels = [
-        f"reports/development/cases/{case_id}/W10_baseline_draft.md",
-        f"reports/development/cases/{case_id}/parameter_evidence.json",
-        f"reports/development/cases/{case_id}/geometry_mapping.json",
-        f"reports/development/pipeline/{case_id}/{rid}_summary.json",
-        f"reports/development/inspect/{case_id}/{rid}.html",
-        f"reports/development/solve_runs/{case_id}/{rid}_sparam.json",
-    ]
-    kind_for = {
-        ".json": "json",
-        ".md": "markdown",
-        ".html": "html",
-        ".aedt": "aedt",
-    }
-
-    def _kind(rel: str) -> str:
-        if rel.endswith("_sparam.json"):
-            return "sparam"
-        return kind_for.get(Path(rel).suffix.lower(), "json")
+    default_rels = default_delivery_rels(case_id, run_id, require_farfield=require_farfield)
 
     def _q(path: Path, *, kind: str) -> dict[str, Any]:
         return _artifact_quality(
             path,
             kind=kind,
+            workspace=workspace,
             expected_case_id=case_id,
             expected_run_id=rid if run_id else None,
             delivery_type=delivery_type,
@@ -478,6 +595,7 @@ def build_delivery_pack(
         checklist.append(
             {
                 "rel": rel,
+                "kind": _kind(rel),
                 "present": bool(q.get("present")),
                 "usable": bool(q.get("usable")),
                 "bytes": q.get("bytes"),
@@ -501,6 +619,10 @@ def build_delivery_pack(
         srel = f"reports/development/solve_runs/{case_id}/{rid}_sparam.json"
         if srel not in crit:
             crit.append(srel)
+    if require_farfield:
+        farfield_rel = f"reports/development/solve_runs/{case_id}/{rid}_farfield.json"
+        if farfield_rel not in crit:
+            crit.append(farfield_rel)
     for rel in crit:
         found = next((c for c in checklist if c["rel"] == rel), None)
         if found is None:
@@ -750,76 +872,62 @@ def materialize_relocatable_pack(
     """Copy usable artifacts into a portable folder + zip; verify hashes after unpack."""
     stamp = run_id or "pack"
     dest_rel = f"reports/development/delivery/{case_id}/relocatable_{stamp}"
-    dest = resolve_under_workspace(workspace, dest_rel)
-    if dest.exists():
-        return {"ok": False, "error": f"relocatable path occupied: {dest_rel}"}
-    dest.mkdir(parents=True, exist_ok=True)
-    copied: list[str] = []
-    for rel in rels:
-        if not rel:
-            continue
-        try:
-            src = resolve_under_workspace(workspace, rel)
-        except Exception:  # noqa: BLE001
-            continue
-        if not src.is_file():
-            continue
-        target = dest / Path(rel.replace("\\", "/"))
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, target)
-        if file_hashes and rel in file_hashes:
-            got = sha256_file(target)
-            if got != file_hashes[rel]:
-                return {
-                    "ok": False,
-                    "error": f"hash mismatch after copy: {rel}",
-                    "expected": file_hashes[rel],
-                    "got": got,
-                }
-        copied.append(rel.replace("\\", "/"))
-    manifest = {
-        "case_id": case_id,
-        "run_id": run_id,
-        "files": copied,
-        "file_hashes": {k: file_hashes[k] for k in copied if file_hashes and k in file_hashes},
-        "note": "paths relative to pack root; reopen HFSS from copied work_copy if present",
-    }
-    (dest / "MANIFEST.json").write_text(
-        json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
     zip_rel = f"{dest_rel}.zip"
-    zip_path = resolve_under_workspace(workspace, zip_rel)
-    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for path in dest.rglob("*"):
-            if path.is_file():
-                zf.write(path, arcname=str(path.relative_to(dest)).replace("\\", "/"))
+    verify_rel = f"{dest_rel}_verify"
+    try:
+        dest, zip_path, verify_root = (
+            resolve_under_workspace(workspace, rel) for rel in (dest_rel, zip_rel, verify_rel)
+        )
+        for rel in (dest_rel, zip_rel, verify_rel):
+            if os.path.lexists(workspace / rel):
+                raise FileExistsError(f"relocatable path occupied: {rel}")
 
-    # Unpack to a new root and verify hashes.
-    verify_root = resolve_under_workspace(
-        workspace, f"reports/development/delivery/{case_id}/relocatable_{stamp}_verify"
-    )
-    if verify_root.exists():
-        shutil.rmtree(verify_root)
-    verify_root.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(zip_path, "r") as zf:
-        zf.extractall(verify_root)
-    for rel, expected in (manifest.get("file_hashes") or {}).items():
-        vp = verify_root / rel
-        if not vp.is_file():
-            return {"ok": False, "error": f"verify unpack missing {rel}"}
-        got = sha256_file(vp)
-        if got != expected:
-            return {
-                "ok": False,
-                "error": f"verify unpack hash mismatch: {rel}",
-                "expected": expected,
-                "got": got,
-            }
+        sources = {}
+        hashes = {}
+        for raw in rels:
+            src = resolve_under_workspace(workspace, raw)
+            rel = Path(raw.replace("\\", "/")).as_posix()
+            if (not src.is_file() or Path(rel).parts[0].casefold() == "manifest.json"):
+                raise ValueError(f"missing or reserved pack input: {raw}")
+            digest = sha256_file(src)
+            expected = (file_hashes or {}).get(raw, (file_hashes or {}).get(rel, digest))
+            if digest != expected:
+                raise ValueError(f"source hash mismatch: {rel}")
+            sources[rel] = src
+            hashes[rel] = digest
+
+        manifest = {
+            "case_id": case_id, "run_id": run_id, "files": list(sources), "file_hashes": hashes,
+            "note": "paths relative to pack root; reopen HFSS from copied work_copy if present",
+        }
+        # Register rollback only after each exclusive creation succeeds.
+        with ExitStack() as rollback:
+            dest.mkdir(parents=True, exist_ok=False)
+            rollback.callback(shutil.rmtree, dest)
+            for rel, src in sources.items():
+                target = dest / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with src.open("rb") as reader, target.open("xb") as writer:
+                    shutil.copyfileobj(reader, writer)
+                if sha256_file(target) != hashes[rel]:
+                    raise ValueError(f"hash mismatch after copy: {rel}")
+            write_new_json_file(dest / "MANIFEST.json", manifest)
+            with zip_path.open("xb") as archive:
+                rollback.callback(zip_path.unlink)
+                with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                    for rel in [*sources, "MANIFEST.json"]:
+                        zf.write(dest / rel, arcname=rel)
+            verify_root.mkdir(exist_ok=False)
+            rollback.callback(shutil.rmtree, verify_root)
+            with zipfile.ZipFile(zip_path) as zf:
+                zf.extractall(verify_root)
+            for rel, expected in hashes.items():
+                if sha256_file(verify_root / rel) != expected:
+                    raise ValueError(f"verify unpack hash mismatch: {rel}")
+            rollback.pop_all()
+    except (OSError, ValueError, zipfile.BadZipFile) as exc:
+        return {"ok": False, "error": str(exc)}
     return {
-        "ok": True,
-        "dir": dest_rel.replace("\\", "/"),
-        "zip": zip_rel.replace("\\", "/"),
-        "verify_dir": str(verify_root.relative_to(workspace)).replace("\\", "/"),
-        "files": copied,
-        "manifest": manifest,
+        "ok": True, "dir": dest_rel, "zip": zip_rel, "verify_dir": verify_rel,
+        "files": list(sources), "manifest": manifest,
     }

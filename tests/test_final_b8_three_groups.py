@@ -120,6 +120,17 @@ def test_b8g2_ledger_identity_and_budget_two_actions(tmp_path, monkeypatch):
         "max_wall_time_minutes": 5,
         "work_copy": str(work),
     }
+    from antenna_agent.hfss.copy_guard import record_owned_work_copy
+    from antenna_agent.hfss.request_identity import solve_content_hash
+    from antenna_agent.security.approval import issue_approval
+
+    work = tmp_path / "w.aedt"
+    record_owned_work_copy(tmp_path, work)
+    digest = solve_content_hash(work, "D", "S1")
+    base.update(workspace=str(tmp_path), target_rel=work.name, content_hash=digest)
+    for _ in range(4):
+        assert issue_approval("submit_live_solve", workspace=tmp_path, target=work.name,
+                              content_hash=digest, reason="offline worker ledger test")["ok"]
     first, c1 = worker._handle_submit_analyze({**base, "action_id": "first"})
     assert c1 == 0
     assert first["external_job_id"] == "live-job:first:12345"
@@ -292,26 +303,26 @@ def test_b8g3_tool_reopen_persisted_and_consumed(make_workspace):
     (ws / f"reports/development/solve_runs/{case}/{run}_sparam.json").parent.mkdir(
         parents=True, exist_ok=True
     )
+    from antenna_agent.solve.executor import canonical_export_body_hash
+
+    export = {
+        "case_id": case,
+        "run_id": run,
+        "owner": "antenna_agent.sparam_export",
+        "format": "antenna_agent.sparam_v1",
+        "frequency_unit": "GHz",
+        "frequencies": [10.0],
+        "port_order": ["P1"],
+        "reference_impedance_ohm": 50.0,
+        "s_ri": [[[[0.1, 0.0]]]],
+        "n_ports": 1,
+        "source_mode": "live",
+        "external_job_id": "live-job:r1:1",
+        "spec_hash": "e" * 64,
+    }
+    export["data_hash"] = canonical_export_body_hash(export)
     (ws / f"reports/development/solve_runs/{case}/{run}_sparam.json").write_text(
-        json.dumps(
-            {
-                "case_id": case,
-                "run_id": run,
-                "owner": "antenna_agent.sparam_export",
-                "format": "antenna_agent.sparam_v1",
-                "frequency_unit": "GHz",
-                "frequencies": [10.0],
-                "port_order": ["P1"],
-                "reference_impedance_ohm": 50.0,
-                "s_ri": [[[[0.1, 0.0]]]],
-                "n_ports": 1,
-                "source_mode": "live",
-                "data_hash": "d" * 64,
-                "external_job_id": "live-job:r1:1",
-                "spec_hash": "e" * 64,
-            }
-        ),
-        encoding="utf-8",
+        json.dumps(export), encoding="utf-8"
     )
     (ws / f"reports/development/cases/{case}/W10_baseline_draft.md").write_text(
         f"# {case} 交付\n\nrun_id={run} 证据与求解数据已引用。\n",

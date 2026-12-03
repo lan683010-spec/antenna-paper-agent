@@ -35,6 +35,8 @@ class BridgeBuildBackend:
         bridge_runner: Any = None,
         timeout_seconds: float | None = None,
         deadline_unix: float | None = None,
+        skip_preflight: bool = False,
+        enforce_approval: bool = False,
     ) -> None:
         self.bridge_python = Path(bridge_python)
         self.workspace = Path(workspace).resolve()
@@ -50,6 +52,8 @@ class BridgeBuildBackend:
         self.bridge_runner = bridge_runner
         self.timeout_seconds = timeout_seconds
         self.deadline_unix = deadline_unix
+        self.skip_preflight = skip_preflight
+        self.enforce_approval = backend_mode == "live" or enforce_approval
         self._bridge: dict[str, Any] | None = None
         self._result: dict[str, Any] = {}
         self._operations: list[dict[str, Any]] = []
@@ -71,7 +75,11 @@ class BridgeBuildBackend:
             "non_graphical": self.non_graphical,
             "path_alias": self.path_alias,
             "deadline_unix": self.deadline_unix,
+            "skip_preflight": self.skip_preflight,
+            "enforce_approval": self.enforce_approval,
         }
+        if self.enforce_approval:
+            payload["content_hash"] = self.plan.get("plan_hash")
         if self.bridge_runner is not None:
             bridge = self.bridge_runner(operation="build_project", payload=payload)
         else:
@@ -144,6 +152,9 @@ class BridgeBuildBackend:
             }
         report = {**result["build_report"], **details}
         report["ok"] = bridge.get("status") == "ok" and bridge.get("business_ok") is True
+        for key in ("error_type", "approval", "hint"):
+            if key in result:
+                report[key] = result[key]
         if result.get("failed_op") is not None:
             report["failed_op"] = result["failed_op"]
             report["failed_op_index"] = result.get("failed_op_index")

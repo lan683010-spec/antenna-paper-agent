@@ -25,10 +25,21 @@ class LiveSolveAdapter:
         self,
         *,
         bridge_python: str | Path | None = None,
+        hfss_config: dict[str, Any] | str | Path | None = None,
+        expected_executable: str | Path | None = None,
+        path_alias: dict[str, str] | None = None,
         bridge_runner: BridgeRunner | None = None,
         policy: SolvePolicy | dict[str, Any] | None = None,
         workspace: Path | None = None,
     ) -> None:
+        if isinstance(hfss_config, (Path, str)):
+            from antenna_agent.hfss.config import load_hfss_config
+
+            hfss_config = load_hfss_config(Path(hfss_config))
+        config = hfss_config or {}
+        self.expected_executable = expected_executable or config.get("expected_executable")
+        self.path_alias = path_alias if path_alias is not None else config.get("path_alias")
+        bridge_python = bridge_python or config.get("bridge_python")
         self.bridge_python = Path(bridge_python) if bridge_python else None
         self.bridge_runner = bridge_runner
         self.policy = (
@@ -39,6 +50,19 @@ class LiveSolveAdapter:
         self.workspace = workspace
         self.analyze_calls = 0
         self.bridge_calls: list[str] = []
+
+    def _session_fields(self, spec, *, expected_executable=None):
+        config = spec.get("hfss_config") or {}
+        if isinstance(config, (str, Path)):
+            from antenna_agent.hfss.config import load_hfss_config
+
+            config = load_hfss_config(Path(config))
+        return {
+            **({"workspace": str(self.workspace)} if self.workspace else {}),
+            "expected_executable": str(expected_executable or self.expected_executable
+                                       or spec.get("expected_executable") or config.get("expected_executable") or ""),
+            "path_alias": self.path_alias if self.path_alias is not None else spec.get("path_alias", config.get("path_alias")),
+        }
 
     def _budgeted_payload(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Both the worker and transport honor the tighter policy/request limit."""
@@ -99,6 +123,10 @@ class LiveSolveAdapter:
             from antenna_agent.hfss.bridge import run_bridge
 
             result = run_bridge(bridge_python=self.bridge_python, **kwargs)
+        if result.get("contract_ok") is False and result.get("status") != "timeout":
+            return {**result, "status": "failed", "result": {"ok": False, "state": "unknown",
+                    "errors": result.get("contract_errors") or ["invalid bridge response"]},
+                    "timeout_seconds": timeout}
         return {**result, "timeout_seconds": timeout}
 
     def validate_schema(self, spec: dict[str, Any]) -> dict[str, Any]:
@@ -204,7 +232,7 @@ class LiveSolveAdapter:
             "work_copy": str(work_path),
             "design_name": spec.get("design_name"),
             "aedt_version": spec.get("aedt_version"),
-            "expected_executable": expected_executable or "",
+            **self._session_fields(spec, expected_executable=expected_executable),
             "setup_name": spec.get("setup_name"),
             "sweep_name": spec.get("sweep_name"),
             "non_graphical": True,
@@ -279,13 +307,25 @@ class LiveSolveAdapter:
         # Program policy + spec authorized → call bridge. Default policy keeps this off.
         self.analyze_calls += 1
         work_abs = None
+        approval_identity = {}
         if self.workspace is not None and spec.get("work_copy_rel"):
+            from antenna_agent.hfss.request_identity import solve_content_hash
             from antenna_agent.paths import resolve_under_workspace
 
-            work_abs = str(resolve_under_workspace(self.workspace, str(spec["work_copy_rel"])))
+            work = resolve_under_workspace(self.workspace, str(spec["work_copy_rel"]))
+            work_abs = str(work)
+            approval_identity = {
+                "workspace": str(self.workspace), "target_rel": spec["work_copy_rel"],
+                "content_hash": (
+                    solve_content_hash(work, spec["design_name"], spec["setup_name"])
+                    if work.is_file() else None
+                ),
+            }
         bridge = self._run_bridge(
             "submit_analyze",
             {
+                **self._session_fields(spec),
+                **approval_identity,
                 "action_id": action_id,
                 "design_name": spec.get("design_name"),
                 "setup_name": spec.get("setup_name"),
@@ -371,7 +411,7 @@ class LiveSolveAdapter:
                 "aedt_version": spec.get("aedt_version"),
                 "work_copy_rel": spec.get("work_copy_rel"),
                 "work_copy": work_abs,
-                "expected_executable": spec.get("expected_executable") or "",
+                **self._session_fields(spec),
             },
         )
         result = bridge.get("result") if isinstance(bridge.get("result"), dict) else bridge
@@ -418,6 +458,7 @@ class LiveSolveAdapter:
                 "frequencies_ghz": spec.get("frequencies_ghz"),
                 "reference_impedance_ohm": spec.get("reference_impedance_ohm"),
                 "sweep_name": spec.get("sweep_name") or "LastAdaptive",
+                **self._session_fields(spec),
                 "policy_allow_live_export": True,
                 "external_job_id": job_id,
             },

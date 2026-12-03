@@ -17,7 +17,32 @@ from antenna_agent.paths import PathSafetyError, require_workspace_relative, res
 from antenna_agent.security.approval import ApprovalDenied
 
 _REQUIRED = {"source_id", "scope", "knowledge_role", "title", "version", "path_rel", "access"}
-_OPTIONAL = {"case_id", "library_id", "aedt_version", "pyaedt_version", "notes", "status", "pending_reason"}
+_OPTIONAL = {
+    "case_id", "library_id", "aedt_version", "pyaedt_version", "notes", "status", "pending_reason",
+    # Optional compliance/domain metadata (schema.SOURCE_METADATA_FIELDS).
+    "license", "license_verified", "doi", "year", "topics", "source_url",
+}
+# Metadata fields with non-string JSON types; everything else must be a
+# non-empty string when present.
+_METADATA_TYPES = {"license_verified": bool, "year": int, "topics": list}
+
+
+def _validate_metadata_field(field: str, value: Any) -> None:
+    expected = _METADATA_TYPES[field]
+    if expected is bool:
+        if not isinstance(value, bool):
+            raise ValueError(f"{field} must be a boolean")
+        return
+    if expected is int:
+        if not isinstance(value, int) or isinstance(value, bool):
+            raise ValueError(f"{field} must be an integer year")
+        if not 1900 <= value <= 2100:
+            raise ValueError(f"{field} out of plausible range: {value}")
+        return
+    if not isinstance(value, list) or not value:
+        raise ValueError(f"{field} must be a non-empty list of strings")
+    if any(not isinstance(item, str) or not item.strip() for item in value):
+        raise ValueError(f"{field} entries must be non-empty strings")
 
 
 def _validate_entry(entry: Any, workspace: Path) -> tuple[dict[str, Any], Path]:
@@ -31,6 +56,9 @@ def _validate_entry(entry: Any, workspace: Path) -> tuple[dict[str, Any], Path]:
         raise ValueError(f"unsupported fields: {unknown}")
     for field, value in entry.items():
         if value is None and field not in required:
+            continue
+        if field in _METADATA_TYPES:
+            _validate_metadata_field(field, value)
             continue
         if not isinstance(value, str) or not value.strip():
             raise ValueError(f"{field} must be a non-empty string")

@@ -107,6 +107,8 @@ def test_resume_after_disable_rejects_old_kb_finish(make_workspace):
             sys.executable,
             "-c",
             f"from pathlib import Path; from antenna_agent.knowledge.manage import disable_source; "
+            f"from antenna_agent.security.approval import ApprovalGrant, set_approval_grant; "
+            f"set_approval_grant(ApprovalGrant.for_test('mutate_registry', 'reports/development/knowledge/registry.json', only_when_mode_off=True)); "
             f"disable_source(Path(r'{ws}'), 'hfss.2026_1.ports'); print('ok')",
         ],
         cwd=str(REPO),

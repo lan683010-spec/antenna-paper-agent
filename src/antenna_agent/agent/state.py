@@ -25,6 +25,7 @@ class AgentState(TypedDict, total=False):
     config_summary: dict[str, Any]
     retrieval_identity: str | None
     mode: str  # mock | live
+    tool_profile: str  # full | qa_readonly
     persist_rel: str
     chunks_json: str | None
     thread_id: str
@@ -69,6 +70,7 @@ class AgentState(TypedDict, total=False):
     tool_calls: int
     graph_steps: int
     no_progress_count: int
+    search_calls: int
     seen_queries: list[str]
 
     max_model_requests: int
@@ -76,6 +78,7 @@ class AgentState(TypedDict, total=False):
     max_tool_calls: int
     max_graph_steps: int
     max_no_progress: int
+    max_search_calls: int | None
     # Bounded execution channels (must be checked by graph nodes, not report-only).
     max_context_chars: int | None
     max_output_tokens: int | None
@@ -139,12 +142,14 @@ def initial_agent_state(**kwargs: Any) -> AgentState:
         "tool_calls": 0,
         "graph_steps": 0,
         "no_progress_count": 0,
+        "search_calls": 0,
         "seen_queries": [],
         "max_model_requests": 8,
         "max_http_attempts": 8,
         "max_tool_calls": 12,
         "max_graph_steps": 24,
         "max_no_progress": 2,
+        "max_search_calls": 6,
         "max_context_chars": None,
         "max_output_tokens": None,
         "deadline_unix": None,
@@ -168,6 +173,7 @@ def initial_agent_state(**kwargs: Any) -> AgentState:
         "hfss_executed": False,
         "validation_scope": "retrieval_context_only",
         "mode": "mock",
+        "tool_profile": "full",
         "persist_rel": "indexes/chroma",
         "chunks_json": None,
         "retrieval_identity": None,

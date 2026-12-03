@@ -45,6 +45,7 @@ def pytest_configure(config: pytest.Config) -> None:
 def isolate_ui_key_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep UI key persistence off the developer profile and out of other tests."""
     profile = tmp_path.with_name(f".{tmp_path.name}-ui-profile")
+    monkeypatch.setenv("ANTENNA_AGENT_APPROVAL_TRUST_ROOT", str(profile / "trust"))
     monkeypatch.setenv("ANTENNA_AGENT_KEY_STORE", str(profile / "saved_llm_keys.json"))
 
 
@@ -54,7 +55,7 @@ def repo_root() -> Path:
 
 
 @pytest.fixture
-def make_workspace(tmp_path: Path):
+def make_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """Create an isolated data workspace owned by one test."""
 
     def _make(
@@ -82,6 +83,16 @@ def make_workspace(tmp_path: Path):
                 shutil.copy2(src, root / "tests" / "fixtures" / src.name)
         from antenna_agent.security.approval import ensure_approval_trust, set_approval_mode
 
+        # These offline fixtures seed a registry as part of test setup.
+        # Live worker calls force tokens and cannot use this test grant.
+        if approval_mode == "off":
+            from antenna_agent.security import approval
+            grant = approval.ApprovalGrant.for_test(
+                "mutate_registry",
+                "reports/development/knowledge/registry.json",
+                only_when_mode_off=True,
+            )
+            monkeypatch.setattr(approval, "_GRANT", __import__("contextvars").ContextVar("test_registry_grant", default=grant))
         set_approval_mode(root, approval_mode)
         if approval_mode == "balanced":
             ensure_approval_trust(root)

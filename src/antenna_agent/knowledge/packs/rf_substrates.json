@@ -1,0 +1,265 @@
+{
+  "kind": "material_datasheet_pack",
+  "pack_id": "rf_substrates_v1",
+  "knowledge_role": "material_datasheet",
+  "evidence_kind": "theory_estimate",
+  "paper_explicit": false,
+  "license": "public vendor datasheet values, compiled",
+  "license_verified": true,
+  "note": "Nominal public-datasheet values at the stated reference frequency. Engineering estimates for modeling defaults and sanity checks; never target-paper facts. Cite as engineering_assumption with source_ref.",
+  "materials": [
+    {
+      "name": "RO4350B",
+      "vendor": "Rogers",
+      "aliases": ["ro4350b", "ro 4350b", "rogers 4350", "rogers ro4350b", "4350b", "罗杰斯4350"],
+      "er": 3.48,
+      "er_tolerance": 0.05,
+      "tan_delta": 0.0037,
+      "reference_frequency_ghz": 10.0,
+      "standard_thicknesses_mm": [0.102, 0.168, 0.254, 0.338, 0.508, 0.762, 1.524],
+      "frequency_points": [
+        {"freq_ghz": 10.0, "er": 3.48, "tan_delta": 0.0037}
+      ],
+      "source_ref": "Rogers Corporation RO4350B/RO4350B LoPro data sheet (public)",
+      "notes": "Hydrocarbon/ceramic laminate; common 24-77 GHz radar substrate. 罗杰斯 RO4350B 高频板材."
+    },
+    {
+      "name": "RO4003C",
+      "vendor": "Rogers",
+      "aliases": ["ro4003c", "ro 4003c", "rogers 4003", "rogers ro4003c", "4003c"],
+      "er": 3.38,
+      "er_tolerance": 0.05,
+      "tan_delta": 0.0027,
+      "reference_frequency_ghz": 10.0,
+      "standard_thicknesses_mm": [0.203, 0.305, 0.406, 0.508, 0.813, 1.524],
+      "frequency_points": [
+        {"freq_ghz": 10.0, "er": 3.38, "tan_delta": 0.0027}
+      ],
+      "source_ref": "Rogers Corporation RO4003C data sheet (public)",
+      "notes": "Hydrocarbon/ceramic laminate, lower loss than FR4; 罗杰斯 RO4003C."
+    },
+    {
+      "name": "RO4450F",
+      "vendor": "Rogers",
+      "aliases": ["ro4450f", "ro 4450f", "rogers 4450", "rogers ro4450f", "4450f", "ro4450"],
+      "er": 3.52,
+      "er_tolerance": 0.05,
+      "tan_delta": 0.004,
+      "reference_frequency_ghz": 10.0,
+      "standard_thicknesses_mm": [0.038, 0.051, 0.076, 0.102, 0.152],
+      "frequency_points": [
+        {"freq_ghz": 10.0, "er": 3.52, "tan_delta": 0.004}
+      ],
+      "source_ref": "Rogers Corporation RO4450F bondply data sheet (public)",
+      "notes": "Bonding film/prepreg for multilayer stackups; 粘结片/半固化片, often used with RO4350B cores."
+    },
+    {
+      "name": "RT/duroid 5880",
+      "vendor": "Rogers",
+      "aliases": ["rt/duroid 5880", "rt duroid 5880", "duroid 5880", "5880", "rt5880"],
+      "er": 2.20,
+      "er_tolerance": 0.02,
+      "tan_delta": 0.0009,
+      "reference_frequency_ghz": 10.0,
+      "standard_thicknesses_mm": [0.127, 0.254, 0.381, 0.508, 0.787, 1.575, 3.175],
+      "frequency_points": [
+        {"freq_ghz": 10.0, "er": 2.20, "tan_delta": 0.0009}
+      ],
+      "source_ref": "Rogers Corporation RT/duroid 5880 data sheet (public)",
+      "notes": "PTFE/glass microfiber; very low loss for mm-wave feed networks and patches."
+    },
+    {
+      "name": "RT/duroid 6002",
+      "vendor": "Rogers",
+      "aliases": ["rt/duroid 6002", "rt duroid 6002", "duroid 6002", "6002", "rt6002"],
+      "er": 2.94,
+      "er_tolerance": 0.04,
+      "tan_delta": 0.0012,
+      "reference_frequency_ghz": 10.0,
+      "standard_thicknesses_mm": [0.127, 0.254, 0.508, 0.762, 1.27, 1.524, 2.286, 3.175],
+      "frequency_points": [
+        {"freq_ghz": 10.0, "er": 2.94, "tan_delta": 0.0012}
+      ],
+      "source_ref": "Rogers Corporation RT/duroid 6002 data sheet (public)",
+      "notes": "PTFE/ceramic; low loss with higher er than 5880 for compact mm-wave designs."
+    },
+    {
+      "name": "TLY-5",
+      "vendor": "Taconic",
+      "aliases": ["tly-5", "tly5", "taconic tly-5", "taconic tly5", "tly"],
+      "er": 2.20,
+      "er_tolerance": 0.05,
+      "tan_delta": 0.0009,
+      "reference_frequency_ghz": 10.0,
+      "standard_thicknesses_mm": [0.254, 0.508, 0.762, 1.016, 1.524],
+      "frequency_points": [
+        {"freq_ghz": 10.0, "er": 2.20, "tan_delta": 0.0009}
+      ],
+      "source_ref": "Taconic TLY-5 data sheet (public)",
+      "notes": "PTFE/ceramic laminate comparable to RT/duroid 5880 class; 塔康纳 TLY-5."
+    },
+    {
+      "name": "Astra MT77",
+      "vendor": "Isola",
+      "aliases": ["astra mt77", "astra mt 77", "isola astra mt77", "mt77", "astra"],
+      "er": 3.00,
+      "er_tolerance": 0.05,
+      "tan_delta": 0.0017,
+      "reference_frequency_ghz": 10.0,
+      "standard_thicknesses_mm": [0.102, 0.152, 0.203, 0.254, 0.356, 0.508, 0.762],
+      "frequency_points": [
+        {"freq_ghz": 10.0, "er": 3.00, "tan_delta": 0.0017}
+      ],
+      "source_ref": "Isola Astra MT77 data sheet (public)",
+      "notes": "Low-loss hydrocarbon laminate for 77 GHz automotive radar; 伊斯ola Astra MT77."
+    },
+    {
+      "name": "LCP",
+      "vendor": "generic (e.g. Murata/ Rogers / Kuraray)",
+      "aliases": ["lcp", "liquid crystal polymer", "液晶聚合物", "lc polymer"],
+      "er": 2.90,
+      "er_tolerance": 0.10,
+      "tan_delta": 0.0025,
+      "reference_frequency_ghz": 10.0,
+      "standard_thicknesses_mm": [0.025, 0.05, 0.075, 0.1],
+      "frequency_points": [
+        {"freq_ghz": 10.0, "er": 2.90, "tan_delta": 0.0025}
+      ],
+      "source_ref": "Public LCP laminate literature values (typical)",
+      "notes": "Liquid crystal polymer film for flexible/mm-wave packaging; values are typical literature estimates, vendor-dependent."
+    },
+    {
+      "name": "Fused Silica / Glass-TGV",
+      "vendor": "generic (Corning/AGC class)",
+      "aliases": ["fused silica", "glass-tgv", "tgv", "glass", "quartz", "熔融石英", "玻璃通孔", "glass substrate"],
+      "er": 3.80,
+      "er_tolerance": 0.05,
+      "tan_delta": 0.0001,
+      "reference_frequency_ghz": 10.0,
+      "standard_thicknesses_mm": [0.1, 0.2, 0.3, 0.5, 0.7],
+      "frequency_points": [
+        {"freq_ghz": 10.0, "er": 3.80, "tan_delta": 0.0001},
+        {"freq_ghz": 28.0, "er": 3.80, "tan_delta": 0.00015},
+        {"freq_ghz": 77.0, "er": 3.79, "tan_delta": 0.0002}
+      ],
+      "source_ref": "Public fused-silica / TGV glass literature values (typical)",
+      "notes": "Glass through-via (TGV) substrate for AiP; er ~3.8 flat across mm-wave, very low loss tangent."
+    },
+    {
+      "name": "FR4_epoxy",
+      "vendor": "generic",
+      "aliases": ["fr4", "fr-4", "fr4_epoxy", "fr4 epoxy", "epoxy glass", "玻纤环氧"],
+      "er": 4.40,
+      "er_tolerance": 0.20,
+      "tan_delta": 0.020,
+      "reference_frequency_ghz": 10.0,
+      "standard_thicknesses_mm": [0.2, 0.4, 0.6, 0.8, 1.0, 1.6, 2.0],
+      "frequency_points": [
+        {"freq_ghz": 10.0, "er": 4.40, "tan_delta": 0.020}
+      ],
+      "source_ref": "Public FR4 laminate literature values (typical)",
+      "notes": "Standard FR4 epoxy-glass; er varies 4.2-4.8 with resin content/frequency, lossy above a few GHz."
+    },
+    {
+      "name": "Ferro A6M",
+      "vendor": "Ferro",
+      "aliases": ["Ferro A6M", "Ferro A6M LTCC", "LTCC A6M", "A6M"],
+      "er": 5.9,
+      "er_tolerance": 0.1,
+      "tan_delta": 0.002,
+      "reference_frequency_ghz": 10.0,
+      "standard_thicknesses_mm": [0.094, 0.19, 0.58, 0.68, 0.78, 1.35],
+      "frequency_points": [
+        {"freq_ghz": 10.0, "er": 5.9, "tan_delta": 0.002}
+      ],
+      "source_ref": "Ferro A6M LTCC public material data; nominal values",
+      "notes": "Low-temperature co-fired ceramic (LTCC) for multilayer mm-wave antenna integration; 低温共烧陶瓷."
+    },
+    {
+      "name": "PTFE_Teflon",
+      "vendor": "generic",
+      "aliases": ["teflon", "ptfe", "teflon_coax", "teflon coax", "聚四氟乙烯", "特氟龙", "同轴聚四氟乙烯"],
+      "er": 2.10,
+      "er_tolerance": 0.05,
+      "tan_delta": 0.0002,
+      "reference_frequency_ghz": 10.0,
+      "standard_thicknesses_mm": [0.254, 0.508, 0.787, 1.575],
+      "frequency_points": [
+        {"freq_ghz": 10.0, "er": 2.10, "tan_delta": 0.0002},
+        {"freq_ghz": 28.0, "er": 2.08, "tan_delta": 0.0003},
+        {"freq_ghz": 77.0, "er": 2.08, "tan_delta": 0.0004}
+      ],
+      "source_ref": "Public PTFE / coaxial Teflon dielectric literature values (typical)",
+      "notes": "Pure PTFE (Teflon) dielectric widely used in 50-ohm coaxial launches and low-loss mm-wave feeds; r_out/r_in = exp(50*sqrt(2.1)/60) = 3.345."
+    },
+    {
+      "name": "HDI_Core_3p16",
+      "vendor": "P05 nominal HDI process",
+      "aliases": ["HDI Core", "HDI core 3.16", "W-band HDI core", "HDI芯板", "高密度互连芯板"],
+      "er": 3.16,
+      "er_tolerance": 0.0,
+      "tan_delta": 0.003,
+      "reference_frequency_ghz": 92.5,
+      "standard_thicknesses_mm": [0.178],
+      "frequency_points": [
+        {"freq_ghz": 92.5, "er": 3.16, "tan_delta": 0.003}
+      ],
+      "source_ref": "P05 Liu Section 2.1 page 3; nominal target-process values",
+      "notes": "Nominal P05 HDI process core: er=3.16, tan_delta=0.003, thickness=0.178 mm. These are target-paper values, not a generic vendor datasheet guarantee."
+    },
+    {
+      "name": "HDI_Prepreg_3p10",
+      "vendor": "P05 nominal HDI process",
+      "aliases": ["HDI Prepreg", "HDI prepreg 3.10", "W-band HDI prepreg", "HDI半固化片", "高密度互连半固化片"],
+      "er": 3.10,
+      "er_tolerance": 0.0,
+      "tan_delta": 0.003,
+      "reference_frequency_ghz": 92.5,
+      "standard_thicknesses_mm": [0.068],
+      "frequency_points": [
+        {"freq_ghz": 92.5, "er": 3.10, "tan_delta": 0.003}
+      ],
+      "source_ref": "P05 Liu Section 2.1 page 3; nominal target-process values",
+      "notes": "Nominal P05 HDI process prepreg: er=3.10, tan_delta=0.003, thickness=0.068 mm. These are target-paper values, not a generic vendor datasheet guarantee."
+    },
+    {
+      "name": "MEGTRON8_R5795U",
+      "vendor": "Panasonic",
+      "aliases": ["MEGTRON 8 R-5795(U)", "R-5795(U)", "R5795U", "P07 HDI core", "P07 芯板"],
+      "er": 3.03,
+      "er_tolerance": 0.0,
+      "tan_delta": 0.0026,
+      "reference_frequency_ghz": 92.5,
+      "standard_thicknesses_mm": [0.1],
+      "frequency_points": [{"freq_ghz": 92.5, "er": 3.03, "tan_delta": 0.0026}],
+      "source_ref": "P07 Gan Section II.A page 1; target-paper nominal process values",
+      "notes": "Panasonic MEGTRON 8 R-5795(U) core used by P07: er=3.03, tan_delta=0.0026, Hcore=0.1 mm; values are paper-specific, not a generic datasheet guarantee."
+    },
+    {
+      "name": "Stacked_Glass_4p48",
+      "vendor": "P10 nominal stacked-glass wafer process",
+      "aliases": ["stacked glass", "glass interposer 4.48", "堆叠玻璃基板", "P10 玻璃晶圆", "Stacked Glass 4.48", "W-band glass wafer"],
+      "er": 4.48,
+      "er_tolerance": 0.0,
+      "tan_delta": 0.012,
+      "reference_frequency_ghz": 77.0,
+      "standard_thicknesses_mm": [0.15],
+      "frequency_points": [{"freq_ghz": 77.0, "er": 4.48, "tan_delta": 0.012}],
+      "source_ref": "P10 Chen page 3 Table I and Section II; target-paper nominal glass values",
+      "notes": "Two 0.15 mm glass wafers bonded across a 0.03 mm vacuum gap. Values are target-paper facts, not a generic glass guarantee."
+    },
+    {
+      "name": "MEGTRON8_R5690U",
+      "vendor": "Panasonic",
+      "aliases": ["MEGTRON 8 R-5690(U)", "R-5690(U)", "R5690U", "P07 HDI prepreg", "P07 半固化片"],
+      "er": 3.0,
+      "er_tolerance": 0.0,
+      "tan_delta": 0.0019,
+      "reference_frequency_ghz": 92.5,
+      "standard_thicknesses_mm": [0.061],
+      "frequency_points": [{"freq_ghz": 92.5, "er": 3.0, "tan_delta": 0.0019}],
+      "source_ref": "P07 Gan Section II.A page 1; target-paper nominal process values",
+      "notes": "Panasonic MEGTRON 8 R-5690(U) prepreg used by P07: er=3.0, tan_delta=0.0019, Hpreprg=0.061 mm; values are paper-specific, not a generic datasheet guarantee."
+    }
+  ]
+}

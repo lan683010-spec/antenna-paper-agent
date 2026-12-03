@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
@@ -102,6 +103,7 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                             "parameter_evidence",
                             "hfss_readonly",
                             "geometry_mapping",
+                            "modeling_spec",
                             "sources",
                         ],
                     },
@@ -201,15 +203,28 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "function": {
             "name": "route_knowledge",
             "description": (
-                "Route a question to case/shared knowledge with role/version filters. "
+                "Route a question to case/shared knowledge (mode='route'), query the derived "
+                "SQLite FTS5 catalog & RF substrate datasheets (mode='catalog'), or run a "
+                "policy-gated external web/academic search (mode='web', requires allow_web_search). "
                 "Does not enlarge library access or execute retrieved code."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "question": {"type": "string"},
+                    "mode": {"type": "string", "enum": ["route", "catalog", "web"]},
                     "role": {"type": "string"},
                     "aedt_version": {"type": "string"},
+                    "material_name": {"type": "string"},
+                    "freq_ghz": {"type": "number"},
+                    "year_min": {"type": "integer"},
+                    "year_max": {"type": "integer"},
+                    "topics": {"type": "array", "items": {"type": "string"}},
+                    "provider": {
+                        "type": "string",
+                        "enum": ["auto", "ddg", "academic", "tavily", "brave", "serper", "deepseek_search"],
+                    },
+                    "top_k": {"type": "integer", "minimum": 1, "maximum": 15},
                 },
                 "required": ["question"],
                 "additionalProperties": False,
@@ -732,6 +747,22 @@ ALLOWED_TOOL_NAMES = {t["function"]["name"] for t in TOOL_SCHEMAS} | {
     t["function"]["name"] for t in LEGACY_SCHEMAS
 }
 
+QA_READONLY_TOOL_NAMES = frozenset(
+    {"search", "read_case", "route_knowledge", "finish_answer", "finish_needs_evidence"}
+)
+
+
+def select_tool_schemas(tool_profile: str = "full") -> list[dict[str, Any]]:
+    if tool_profile == "full":
+        return list(TOOL_SCHEMAS)
+    if tool_profile == "qa_readonly":
+        return [
+            schema
+            for schema in TOOL_SCHEMAS
+            if schema["function"]["name"] in QA_READONLY_TOOL_NAMES
+        ]
+    raise ValueError(f"unknown tool_profile: {tool_profile!r}")
+
 
 @dataclass
 class ToolContext:
@@ -752,6 +783,36 @@ class ToolContext:
     knowledge_pyaedt_version: str | None = None
     knowledge_snapshot: dict[str, Any] | None = None
     knowledge_embedder: Any | None = None
+    # Policy-gated online web search (default OFF; never model-elevated).
+    allow_web_search: bool = False
+    web_search_transport: Any | None = None
+
+
+def _json_appears_truncated(text: str, exc: json.JSONDecodeError) -> bool:
+    if exc.msg == "Extra data":
+        return False
+    if exc.msg.startswith("Unterminated string") or exc.pos >= len(text.rstrip()):
+        return True
+    stack: list[str] = []
+    in_string = False
+    escaped = False
+    pairs = {"}": "{", "]": "["}
+    for char in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            in_string = True
+        elif char in "{[":
+            stack.append(char)
+        elif char in "}]" and stack and stack[-1] == pairs[char]:
+            stack.pop()
+    return in_string or bool(stack)
 
 
 def parse_tool_arguments(raw: Any) -> dict[str, Any]:
@@ -759,13 +820,28 @@ def parse_tool_arguments(raw: Any) -> dict[str, Any]:
         return raw
     if not isinstance(raw, str) or not raw.strip():
         raise ValueError("tool arguments must be a JSON object string")
-    try:
-        data = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        raise ValueError(f"invalid tool arguments JSON: {exc}") from exc
-    if not isinstance(data, dict):
-        raise ValueError("tool arguments JSON must be an object")
-    return data
+    text = raw.strip().lstrip("\ufeff").strip()
+    fenced = re.fullmatch(
+        r"```(?:json)?[ \t]*\r?\n(.*?)\r?\n```",
+        text,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    candidates = [fenced.group(1).strip()] if fenced else [text]
+    for candidate in candidates:
+        try:
+            data = json.loads(candidate)
+        except json.JSONDecodeError as exc:
+            if _json_appears_truncated(candidate, exc):
+                raise ValueError(
+                    "invalid tool arguments JSON: JSON appears truncated or malformed; "
+                    "resend a shorter valid JSON object or call finish_answer concisely. "
+                    f"({exc})"
+                ) from exc
+            raise ValueError(f"invalid tool arguments JSON: {exc}") from exc
+        if not isinstance(data, dict):
+            raise ValueError("tool arguments JSON must be an object")
+        return data
+    raise ValueError("invalid tool arguments JSON: unable to parse JSON object")
 
 
 def validate_tool_arguments(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
@@ -823,6 +899,14 @@ def _branch_payload_for_legacy(
 def enforce_merged_branch_schema(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     """Re-validate merged-tool arguments against the legacy branch schema."""
     if name == "read_case":
+        if str(arguments["kind"]) == "modeling_spec":
+            for key in arguments:
+                if key != "kind":
+                    raise ValueError(
+                        "schema validation failed for read_case: "
+                        f"$.additional property {key!r} is not allowed"
+                    )
+            return arguments
         routes = {
             "sources": "list_case_sources",
             "parameter_evidence": "read_parameter_evidence_report",
@@ -1002,6 +1086,55 @@ def _exec_read_parameter_evidence(
         "rows": data.get("rows") or [],
         "context_blocks": blocks,
         "doubt_issues": data.get("doubt_issues") or [],
+    }
+
+
+def _exec_read_modeling_spec(
+    ctx: ToolContext, arguments: dict[str, Any], *, tool_name: str
+) -> dict[str, Any]:
+    from antenna_agent.papers.modeling_spec import validate_modeling_spec
+
+    candidates = [
+        f"reports/development/cases/{ctx.case_id}/modeling_spec.json",
+        f"cases/{ctx.case_id}/modeling_spec.json",
+    ]
+    for rel in candidates:
+        path = resolve_under_workspace(ctx.workspace, rel)
+        if not path.is_file():
+            continue
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if data.get("case_id") != ctx.case_id:
+            return {
+                "ok": False,
+                "tool": tool_name,
+                "error": "modeling_spec case_id mismatch",
+                "error_type": "permission",
+                "report_rel": rel,
+            }
+        validation = validate_modeling_spec(data)
+        if not validation["ok"]:
+            return {
+                "ok": False,
+                "tool": tool_name,
+                "error": "modeling_spec failed validation",
+                "error_type": "invalid",
+                "report_rel": rel,
+                "validation": validation,
+            }
+        return {
+            "ok": True,
+            "tool": tool_name,
+            "report_rel": rel,
+            "modeling_spec": data,
+            "validation": validation,
+            "hfss_solved": False,
+        }
+    return {
+        "ok": False,
+        "tool": tool_name,
+        "error": f"modeling_spec missing: {', '.join(candidates)}",
+        "error_type": "missing",
+        "candidates": candidates,
     }
 
 
@@ -1752,6 +1885,8 @@ def execute_tool(
                 return _exec_read_hfss_readonly(ctx, arguments, tool_name=name)
             if kind == "geometry_mapping":
                 return _exec_read_geometry_mapping(ctx, arguments, tool_name=name)
+            if kind == "modeling_spec":
+                return _exec_read_modeling_spec(ctx, arguments, tool_name=name)
             return {
                 "ok": False,
                 "tool": name,
@@ -1947,7 +2082,11 @@ def execute_tool(
             }
 
         if name == "route_knowledge":
-            from antenna_agent.knowledge.policy import KnowledgeAccessPolicy, refuse_model_auth_args
+            from antenna_agent.knowledge.policy import (
+                KnowledgeAccessPolicy,
+                refuse_model_auth_args,
+                source_visible_under_policy,
+            )
             from antenna_agent.knowledge.route import route_query
 
             refuse_model_auth_args(arguments)
@@ -1959,11 +2098,35 @@ def execute_tool(
                     "error": "question required",
                     "error_type": "invalid",
                 }
+            mode_arg = str(arguments.get("mode") or "route").strip().lower()
+            if mode_arg == "web":
+                from antenna_agent.knowledge.web_search import web_search
+
+                web_res = web_search(
+                    question,
+                    allow_web_search=bool(ctx.allow_web_search),
+                    provider=str(arguments.get("provider") or "auto"),
+                    max_results=int(arguments.get("top_k") or 5),
+                    transport=ctx.web_search_transport,
+                )
+                return {
+                    "ok": bool(web_res.get("ok")),
+                    "tool": name,
+                    "mode": "web",
+                    "error": web_res.get("error"),
+                    "error_type": web_res.get("error_type"),
+                    "result": web_res,
+                    "context_blocks": web_res.get("context_blocks") or [],
+                    "new_evidence_ids": web_res.get("new_evidence_ids") or [],
+                    "hits": web_res.get("hits") or [],
+                }
             # Explicit role filter is allowed for tests; natural routing omits it.
             roles = [str(arguments["role"])] if arguments.get("role") else None
             # Model cannot override software version to widen matches via args when
             # task context already pinned a version; args only fill if context empty.
-            aedt = ctx.knowledge_aedt_version or arguments.get("aedt_version")
+            aedt = ctx.knowledge_aedt_version
+            if ctx.knowledge_snapshot is None and aedt is None:
+                aedt = arguments.get("aedt_version")
             pyaedt = ctx.knowledge_pyaedt_version
             policy = KnowledgeAccessPolicy(
                 case_id=ctx.case_id,
@@ -1973,10 +2136,11 @@ def execute_tool(
                 aedt_version=aedt,
                 pyaedt_version=pyaedt,
             )
-            # Invalidate if checkpoint snapshot libraries were revoked.
+            # Invalidate if checkpoint snapshot libraries/private/version/case changed.
             if ctx.knowledge_snapshot:
-                snap_libs = set(ctx.knowledge_snapshot.get("allowed_libraries") or [])
-                if snap_libs and snap_libs != set(policy.allowed_libraries):
+                from antenna_agent.knowledge.policy import policy_snapshot, snapshots_compatible
+
+                if not snapshots_compatible(ctx.knowledge_snapshot, policy_snapshot(policy, ctx.workspace)):
                     return {
                         "ok": False,
                         "tool": name,
@@ -1985,6 +2149,72 @@ def execute_tool(
                         "context_blocks": [],
                         "new_evidence_ids": [],
                     }
+            if mode_arg == "catalog":
+                from antenna_agent.knowledge.catalog_db import search_catalog
+                from antenna_agent.knowledge.registry import get_source
+
+                cat = search_catalog(
+                    ctx.workspace,
+                    question,
+                    knowledge_role=str(arguments["role"]) if arguments.get("role") else None,
+                    aedt_version=aedt,
+                    pyaedt_version=pyaedt,
+                    topics=arguments.get("topics"),
+                    year_min=arguments.get("year_min"),
+                    year_max=arguments.get("year_max"),
+                    material_name=arguments.get("material_name"),
+                    freq_ghz=arguments.get("freq_ghz"),
+                    top_k=int(arguments.get("top_k") or 5),
+                )
+                if not cat.get("ok"):
+                    return {
+                        "ok": False,
+                        "tool": name,
+                        "mode": "catalog",
+                        "error": cat.get("error") or "catalog_query_failed",
+                        "result": cat,
+                        "context_blocks": [],
+                        "new_evidence_ids": [],
+                        "hits": [],
+                    }
+                # Enforce trusted visibility policy on every returned catalog hit.
+                visible_hits: list[dict[str, Any]] = []
+                blocks: list[dict[str, Any]] = []
+                eids: list[str] = []
+                for h in cat.get("hits") or []:
+                    src = get_source(ctx.workspace, str(h.get("source_id") or ""))
+                    if not src or not source_visible_under_policy(policy, src, ctx.workspace):
+                        continue
+                    eid = f"kb|{h['source_id']}|{h.get('revision_id') or ''}|{h['chunk_id']}"
+                    row = {**h, "evidence_id": eid, "paper_explicit": False}
+                    visible_hits.append(row)
+                    eids.append(eid)
+                    blocks.append(
+                        {
+                            "evidence_id": eid,
+                            "case_id": src.get("case_id"),
+                            "doc_id": h["source_id"],
+                            "source_id": h["source_id"],
+                            "revision_id": h.get("revision_id"),
+                            "chunk_id": h["chunk_id"],
+                            "page": int(h.get("page") or 1),
+                            "section": h.get("heading"),
+                            "knowledge_role": h.get("knowledge_role"),
+                            "evidence_kind": h.get("evidence_kind"),
+                            "paper_explicit": False,
+                            "text": str(h.get("text") or ""),
+                        }
+                    )
+                return {
+                    "ok": True,
+                    "tool": name,
+                    "mode": "catalog",
+                    "result": {**cat, "hits": visible_hits},
+                    "context_blocks": blocks,
+                    "new_evidence_ids": eids,
+                    "hits": visible_hits,
+                    "materials": cat.get("materials") or [],
+                }
             result = route_query(
                 ctx.workspace,
                 question,

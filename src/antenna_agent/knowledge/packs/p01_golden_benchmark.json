@@ -1,0 +1,44 @@
+{
+  "schema_version": "antenna_golden_benchmark_v1",
+  "benchmark_id": "P01_dual_pol_me_dipole_si",
+  "title": "Dual-Polarized Substrate-Integrated Magneto-Electric Dipole (P01) AEDT 2026.1 Golden Reproduction",
+  "evidence_kind": "local_verified",
+  "paper_explicit": false,
+  "aedt_version": "2026.1",
+  "pyaedt_version": "1.8.0",
+  "antenna_family": "dual_pol_me_dipole_si",
+  "topics": [
+    "me_dipole",
+    "dual_polarized",
+    "mmwave",
+    "ka_band",
+    "wideband",
+    "coax_l_probe",
+    "benchmark"
+  ],
+  "reference_target_band_ghz": [24.0, 38.0],
+  "substrate_stackup": [
+    {"layer": "Substrate 3", "material": "RO4350B", "thickness_mm": 0.508, "er_paper": 3.66},
+    {"layer": "Prepreg 2", "material": "RO4450F", "thickness_mm": 0.101, "er_datasheet": 3.52},
+    {"layer": "Substrate 2", "material": "RO4350B", "thickness_mm": 0.508, "er_paper": 3.66},
+    {"layer": "Prepreg 1", "material": "RO4450F", "thickness_mm": 0.101, "er_datasheet": 3.52},
+    {"layer": "Substrate 1", "material": "RO4350B", "thickness_mm": 0.254, "er_paper": 3.66}
+  ],
+  "key_modeling_lessons": [
+    "Material Override is OFF by default in AEDT 2026.1: drill all plated vias and blind vias through intersected dielectric layers via modeler.subtract(..., keep_originals=True).",
+    "Use internal 50-ohm Teflon coaxial Wave Ports backed by PEC caps (create_pec_cap=True) with exact radius ratio r_out = r_in * exp(50 * sqrt(2.1) / 60).",
+    "Export full N x N complex S-matrix via SolutionData (real + imag) and guard NumPy array truth checks with len(arr) > 0.",
+    "Always run validate_full_design() and reopen-verify saved .aedt before declaring reproduction complete."
+  ],
+  "verified_local_metrics": {
+    "port1_s11_below_minus10db_ghz": [23.67, 38.0],
+    "port1_s11_min_db": -23.40,
+    "port2_s22_below_minus10db_ghz": [24.27, 38.0],
+    "port2_s22_min_db": -42.15,
+    "port2_s22_min_freq_ghz": 28.0,
+    "isolation_min_db_in_band": 23.24,
+    "validate_full_design_ok": true,
+    "reopen_verified": true
+  },
+  "notes": "Verified local AEDT 2026.1 + PyAEDT 1.8.0 benchmark reproduction card; serves as local_verified engineering reference, never overrides target-paper facts."
+}

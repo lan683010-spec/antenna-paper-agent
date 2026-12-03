@@ -193,18 +193,10 @@ def export_touchstone_ri(data: dict[str, Any]) -> str:
     check = validate_sparam_dataset(data)
     if not check["ok"]:
         raise ValueError(f"cannot export invalid dataset: {check['errors']}")
-    unit = str(data.get("frequency_unit") or "GHz").upper()
-    if unit == "KHZ":
-        unit = "KHZ"
-    elif unit == "MHZ":
-        unit = "MHZ"
-    elif unit == "HZ":
-        unit = "HZ"
-    else:
-        unit = "GHZ"
+    unit = str(data["frequency_unit"]).upper()
     z0 = float(data["reference_impedance_ohm"])
     lines = [f"# {unit} S RI R {z0:g}"]
-    n = int(data["n_ports"])
+    n = len(data["port_order"])
     order = _matrix_index_order(n)
     for f, mat in zip(data["frequencies"], data["s_ri"]):
         row_toks = [f"{float(f):.8g}"]

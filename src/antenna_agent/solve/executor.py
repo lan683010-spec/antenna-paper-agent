@@ -334,11 +334,20 @@ def submit_solve_run(
             from antenna_agent.security.approval import require_approval
 
             target = run_record_rel(case_id, run_id)
+            digest = str(claimed)
+            bridge_submit = isinstance(backend, LiveSolveAdapter) or backend is None
+            if bridge_submit:
+                from antenna_agent.hfss.request_identity import solve_content_hash
+
+                if not work_rel:
+                    return {"ok": False, "error": "work_copy_rel required", "run_record": record}
+                target = str(work_rel)
+                digest = solve_content_hash(wc_path, spec["design_name"], spec["setup_name"])
             appr = require_approval(
                 "submit_live_solve",
                 workspace=workspace,
                 target=target,
-                content_hash=str(claimed),
+                content_hash=digest, consume=not bridge_submit, force_token=True,
             )
             if not appr.get("ok"):
                 return {"ok": False, **appr, "run_record": record}

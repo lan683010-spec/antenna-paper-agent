@@ -11,6 +11,9 @@ from antenna_agent.modeling.identity import attach_plan_digest
 from antenna_agent.modeling.plan import build_modeling_plan, validate_modeling_plan
 
 
+FROZEN_PATCH_CASES = frozenset({"C02", "EngineeringDemo"})
+
+
 def _config_hash(config: dict[str, Any]) -> str:
     return sha256_json(config, compact=False)
 
@@ -21,6 +24,10 @@ def build_microstrip_probe_patch_plan(config: dict[str, Any]) -> dict[str, Any]:
     Never invents missing substrate height. Never includes SRR or switches.
     """
     cfg = dict(config)
+    if cfg.get("case_id") not in FROZEN_PATCH_CASES:
+        from antenna_agent.modeling.dispatcher import build_plan_from_spec
+
+        return build_plan_from_spec(cfg)
     geo = dict(cfg.get("geometry") or {})
     missing = [
         k
@@ -161,7 +168,7 @@ def build_microstrip_probe_patch_plan(config: dict[str, Any]) -> dict[str, Any]:
         },
     ]
     plan = build_modeling_plan(
-        case_id=str(cfg.get("case_id") or "C02"),
+        case_id=cfg["case_id"],
         design_name=str(cfg.get("design_name") or "C02_PartialPatch"),
         length_unit=str(cfg.get("length_unit") or "mm"),
         entities=entities,

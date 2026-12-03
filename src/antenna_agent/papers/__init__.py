@@ -29,12 +29,26 @@ from antenna_agent.papers.registry import (
     require_registered_source,
     save_case_source_manifest,
 )
+from antenna_agent.papers.literature_card import (
+    LITERATURE_CARD_SCHEMA,
+    build_literature_card,
+    evaluate_license_gate,
+    normalize_license_token,
+    render_literature_card_markdown,
+    validate_literature_card,
+)
 from antenna_agent.papers.report import (
     validate_parameter_evidence_report,
     write_parameter_evidence_reports,
 )
 
 __all__ = [
+    "LITERATURE_CARD_SCHEMA",
+    "build_literature_card",
+    "evaluate_license_gate",
+    "normalize_license_token",
+    "render_literature_card_markdown",
+    "validate_literature_card",
     "MODELING_SPEC_SCHEMA",
     "ALLOWED_PROVENANCES",
     "merge_text_and_vision_specs",

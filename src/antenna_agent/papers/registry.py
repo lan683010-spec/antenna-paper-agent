@@ -55,22 +55,25 @@ def save_case_source_manifest(workspace: Path, manifest: dict[str, Any]) -> Path
     case_id = str(manifest["case_id"])
     rel = case_source_manifest_rel(case_id)
     path = resolve_under_workspace(workspace, rel)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    lock_path = path.with_suffix(path.suffix + ".lock")
+    with ExclusiveFileLock(path.with_suffix(".json.lock")):
+        _write_manifest(path, manifest)
+    return path
+
+
+def _write_manifest(path: Path, manifest: dict[str, Any]) -> None:
+    case_id = str(manifest["case_id"])
     payload = dict(manifest)
     payload["owner"] = MANIFEST_OWNER
     payload["updated_at_utc"] = datetime.now(timezone.utc).isoformat()
-    with ExclusiveFileLock(lock_path):
-        if path.exists():
-            replace_owned_pointer_file(
-                path,
-                payload,
-                owner_key=MANIFEST_OWNER,
-                expect_identity={"case_id": case_id},
-            )
-        else:
-            write_new_json_file(path, payload)
-    return path
+    if path.exists():
+        replace_owned_pointer_file(
+            path,
+            payload,
+            owner_key=MANIFEST_OWNER,
+            expect_identity={"case_id": case_id},
+        )
+    else:
+        write_new_json_file(path, payload)
 
 
 def require_registered_source(
@@ -150,17 +153,19 @@ def register_case_source(
         public=public,
         origin_path_note=origin_path_note,
     )
-    existing = load_case_source_manifest(workspace, case_id) or {
-        "owner": MANIFEST_OWNER,
-        "case_id": case_id,
-        "schema_version": 1,
-        "sources": [],
-        "note": "Workspace copies only; original papers remain outside the package.",
-    }
-    sources = [s for s in (existing.get("sources") or []) if s.get("doc_id") != doc_id]
-    sources.append(asdict(record))
-    existing["sources"] = sources
-    save_case_source_manifest(workspace, existing)
+    manifest_path = resolve_under_workspace(workspace, case_source_manifest_rel(case_id))
+    with ExclusiveFileLock(manifest_path.with_suffix(".json.lock")):
+        existing = load_case_source_manifest(workspace, case_id) or {
+            "owner": MANIFEST_OWNER,
+            "case_id": case_id,
+            "schema_version": 1,
+            "sources": [],
+            "note": "Workspace copies only; original papers remain outside the package.",
+        }
+        sources = [s for s in (existing.get("sources") or []) if s.get("doc_id") != doc_id]
+        sources.append(asdict(record))
+        existing["sources"] = sources
+        _write_manifest(manifest_path, existing)
     return {"status": "ok", "record": asdict(record), "manifest_rel": case_source_manifest_rel(case_id)}
 
 

@@ -3,7 +3,11 @@
     "shared_theory",
     "shared_hfss_2026_1",
     "shared_pyaedt",
-    "shared_examples"
+    "shared_examples",
+    "shared_materials",
+    "shared_pyaedt_1_8",
+    "shared_ieee_advances",
+    "shared_benchmarks"
   ],
   "note": "Program-granted whitelist only. Models cannot enlarge this list."
 }

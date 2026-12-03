@@ -15,20 +15,11 @@ from pathlib import Path
 from typing import Any
 
 # Before any ansys/PyAEDT import: Clash HTTPS_PROXY must not capture localhost gRPC.
-from antenna_agent.hfss.bridge import scrub_pyaedt_proxy_environ
+from antenna_agent.hfss.bridge import ALLOWED_OPS, PLANNED_EXTENSION_OPS, scrub_pyaedt_proxy_environ
 
 scrub_pyaedt_proxy_environ()
 
 from antenna_agent.hfss.protocol import pack_error_response, pack_read_readonly_response
-
-# Future protocol names. They stay out of ALLOWED_OPS until an executor exists.
-PLANNED_EXTENSION_OPS = frozenset(
-    {
-        "add_parametric_setup",
-        "create_report",
-    }
-)
-
 
 def _respond(payload: dict[str, Any], code: int | None = None) -> int:
     exit_code = code if code is not None else int(payload.pop("_exit_hint", 0) or 0)
@@ -40,7 +31,7 @@ def _respond(payload: dict[str, Any], code: int | None = None) -> int:
 
 def _make_backend(payload: dict[str, Any]):
     """Select backend. Default live; scripted/sdk_stub for offline protocol tests."""
-    mode = str(os.environ.get("ANTENNA_AGENT_HFSS_BACKEND") or "live").strip().lower()
+    mode = _resolve_backend_mode(payload)
     if mode == "scripted":
         from antenna_agent.hfss.scripted import ScriptedHfssBackend
 
@@ -50,6 +41,17 @@ def _make_backend(payload: dict[str, Any]):
             design_list = [d.strip() for d in env_designs.split(",") if d.strip()]
         else:
             design_list = ["HFSSDesign8", "DipoleDemo"]
+        work = payload.get("work_copy")
+        if work and not env_designs:
+            path = Path(str(work))
+            sidecar = path.with_suffix(path.suffix + ".build.json")
+            try:
+                build = json.loads(sidecar.read_text(encoding="utf-8"))
+                if (build.get("owner") == "antenna_agent.scripted_build"
+                    and Path(build["project"]) == path and isinstance(build.get("design_name"), str)):
+                    design_list = [build["design_name"]]
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                pass
         requested = str(payload.get("design_name") or design_list[0])
         return ScriptedHfssBackend(design_list=design_list, design_name=requested)
     if mode in {"sdk_stub", "stub", "fake_sdk"}:
@@ -62,12 +64,15 @@ def _make_backend(payload: dict[str, Any]):
             setups_named=setups,
             aedt_version=str(payload.get("aedt_version") or "2024.2"),
         )
+    if mode != "live":
+        raise ValueError(f"unsupported backend_mode: {mode}")
     from antenna_agent.hfss.live_backend import LivePyaedtBackend
 
     path_alias = payload.get("path_alias")
     if path_alias is not None and not isinstance(path_alias, dict):
         path_alias = None
     return LivePyaedtBackend(
+        workspace=Path(payload["workspace"]) if payload.get("workspace") else None,
         aedt_version=str(payload["aedt_version"]),
         expected_executable=str(payload["expected_executable"]),
         student_version=bool(payload.get("student_version", False)),
@@ -87,16 +92,13 @@ def main() -> int:
     payload = request.get("payload") or {}
     if not isinstance(payload, dict):
         payload = {}
+    if not isinstance(op, str) or op not in ALLOWED_OPS:
+        planned = isinstance(op, str) and op in PLANNED_EXTENSION_OPS
+        reason = "planned_extension_not_implemented" if planned else "unsupported operation"
+        return _respond(pack_error_response(error=f"{reason}: {op}", exit_hint=2))
     handler = OP_HANDLERS.get(op)
     if handler is not None:
         return handler(payload)
-    if op in PLANNED_EXTENSION_OPS:
-        return _respond(
-            pack_error_response(
-                error=f"planned_extension_not_implemented: {op}",
-                exit_hint=2,
-            )
-        )
     if op == "ping":
         return _respond(
             {
@@ -166,11 +168,10 @@ def main() -> int:
         return _respond(packed, 0 if packed.get("ok") else 1)
     if op == "validate_solve_ready":
         # Open work copy via backend inventory — never Analyze, never create design/setup.
-        missing = [
-            k
-            for k in ("design_name", "setup_name", "aedt_version")
-            if not (payload.get(k) if isinstance(payload, dict) else None)
-        ]
+        required = ("design_name", "setup_name")
+        if _resolve_backend_mode(payload) == "live":
+            required += ("aedt_version",)
+        missing = [key for key in required if not payload.get(key)]
         work = payload.get("work_copy") if isinstance(payload, dict) else None
         work_path = Path(str(work)) if work else None
         if not work_path or not work_path.is_file():
@@ -265,14 +266,15 @@ def main() -> int:
         read_errors: list[str] = []
         release: dict[str, Any] = {"status": "not_attempted"}
         try:
-            opened = backend.open_project(
+            backend.open_project(
                 work_copy=str(work_path),
                 design_name=design_name,
-                non_graphical=True,
+                non_graphical=bool(payload.get("non_graphical", True)),
             )
             model_verified = True
             # Inventory setups from backend when available.
-            setups = getattr(backend, "setups", None)
+            read_setups = getattr(backend, "read_setups", None)
+            setups = read_setups() if callable(read_setups) else getattr(backend, "setups", None)
             if isinstance(setups, dict):
                 names = [
                     str(it.get("name"))
@@ -286,22 +288,14 @@ def main() -> int:
                     )
             else:
                 read_errors.append("setup inventory unavailable; setup_verified=false")
-            if hasattr(backend, "release"):
-                try:
-                    release = dict(backend.release() or {})
-                except Exception as exc:  # noqa: BLE001
-                    release = {"status": "unknown", "error": str(exc)}
-            else:
-                release = {"status": "not_applicable", "opened": opened}
         except Exception as exc:  # noqa: BLE001
             model_verified = False
             setup_verified = False
             read_errors.append(f"{type(exc).__name__}: {exc}")
-            if hasattr(backend, "release"):
-                try:
-                    release = dict(backend.release() or {})
-                except Exception:  # noqa: BLE001
-                    release = {"status": "unknown"}
+        finally:
+            release = _close_owned(backend)
+        if release.get("status") not in {"succeeded", "not_applicable"}:
+            read_errors.append("owned session release failed")
         ok = model_verified and setup_verified and not read_errors
         return _respond(
             {
@@ -340,8 +334,15 @@ def _pyaedt_available() -> bool:
         return False
 
 
-def _backend_mode() -> str:
-    return str(os.environ.get("ANTENNA_AGENT_HFSS_BACKEND") or "live").strip().lower()
+def _backend_mode(payload: dict[str, Any] | None = None) -> str:
+    return str((payload or {}).get("backend_mode") or os.environ.get("ANTENNA_AGENT_HFSS_BACKEND") or "live").strip().lower()
+
+
+def _resolve_backend_mode(payload: dict[str, Any] | None = None) -> str:
+    try:
+        return _backend_mode(payload)
+    except TypeError:
+        return _backend_mode()
 
 
 def _budget_ok(payload: dict[str, Any]) -> tuple[bool, str | None]:
@@ -479,6 +480,86 @@ def _filter_analyze_kwargs(backend: Any, kwargs: dict[str, Any]) -> dict[str, An
     return {k: v for k, v in kwargs.items() if k in params}
 
 
+def _close_owned(backend: Any) -> dict[str, Any]:
+    close = getattr(backend, "close_owned", None) or getattr(backend, "release", None)
+    if not callable(close):
+        return {"status": "not_applicable"}
+    try:
+        return dict(close() or {})
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "unknown", "error": str(exc)}
+
+
+def _mutation_approval(op: str, payload: dict[str, Any], *, options: dict[str, Any] | None = None) -> dict[str, Any]:
+    from antenna_agent.hfss.copy_guard import verify_owned_work_copy
+    from antenna_agent.paths import normalize_workspace
+
+    if _resolve_backend_mode(payload) == "live" or payload.get("enforce_approval") is True:
+        return _check_work_copy_approval(op, payload, options=options)
+    if payload.get("workspace"):
+        try:
+            root = normalize_workspace(payload["workspace"])
+            work = Path(payload.get("work_copy") or payload["work_copy_rel"])
+            verify_owned_work_copy(root, work, source_project=payload.get("source_project"))
+        except (ValueError, OSError, KeyError, TypeError) as exc:
+            return {"ok": False, "error_type": "approval_request_invalid", "error": str(exc)}
+    return {"ok": True}
+
+
+def _check_work_copy_approval(
+    op: str, payload: dict[str, Any], *, options: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    from antenna_agent.hfss.request_identity import (
+        resolve_work_copy, setup_content_hash, solve_content_hash,
+    )
+    from antenna_agent.paths import normalize_workspace
+    from antenna_agent.security.approval import require_approval
+
+    try:
+        workspace = normalize_workspace(payload["workspace"])
+        target = payload["target_rel"]
+        work = resolve_work_copy(workspace, target)
+        declared = payload.get("work_copy") or payload.get("work_copy_rel")
+        if not declared or Path(declared).resolve() != work:
+            raise ValueError("work_copy differs from the approval target")
+        from antenna_agent.hfss.copy_guard import verify_owned_work_copy
+
+        verify_owned_work_copy(workspace, work, source_project=payload.get("source_project"))
+        design = payload["design_name"]
+        if not isinstance(design, str) or not design.strip():
+            raise ValueError("design_name required")
+        setup = payload.get("setup_name")
+        if options is None and (not isinstance(setup, str) or not setup.strip()):
+            raise ValueError("setup_name required")
+        digest = (
+            setup_content_hash(work, design, options) if options is not None
+            else solve_content_hash(work, design, setup)
+        )
+        if payload.get("content_hash") != digest:
+            return {
+                "ok": False, "error_type": "approval_hash_mismatch",
+                "error": "request content_hash differs from the current work copy and request",
+                "content_hash": digest,
+            }
+        return require_approval(op, workspace=workspace, target=target, content_hash=digest, force_token=True)
+    except (KeyError, TypeError, ValueError, OSError) as exc:
+        return {"ok": False, "error_type": "approval_request_invalid", "error": str(exc)}
+
+
+def _approval_refusal(
+    op: str, approval: dict[str, Any], *, approval_op: str | None = None,
+) -> tuple[dict[str, Any], int]:
+    return (
+        pack_error_response(
+            error=approval.get("error") or approval["error_type"],
+            operation=op, status="refused", error_type=approval["error_type"],
+            approval=approval, analyze_called=False,
+            hint=f"Issue an approval with approve --op {approval_op or op}, the workspace-relative target and current content hash.",
+        ),
+        2,
+    )
+
+
 def _handle_submit_analyze(payload: dict[str, Any]) -> tuple[dict[str, Any], int]:
     import time as _time
 
@@ -496,10 +577,38 @@ def _handle_submit_analyze(payload: dict[str, Any]) -> tuple[dict[str, Any], int
             2,
         )
 
+    approval = _mutation_approval("submit_live_solve", payload)
+    if not approval.get("ok"):
+        return _approval_refusal("submit_analyze", approval, approval_op="submit_live_solve")
+
     action_id = str(payload.get("action_id") or "analyze")
     ledger_key = _action_ledger_id(action_id)
+    work = payload.get("work_copy") or payload.get("work_copy_rel")
+    if work:
+        work = Path(work)
+        if not work.is_absolute() and payload.get("workspace"):
+            work = Path(payload["workspace"]) / work
+        work = str(work.resolve())
+    setup_name = str(payload.get("setup_name") or "")
+    from antenna_agent.hfss.request_identity import solve_content_hash
+
+    digest = payload.get("content_hash") or payload.get("work_copy_sha256")
+    if not digest and work and Path(work).is_file():
+        digest = solve_content_hash(Path(work), str(payload.get("design_name") or ""), setup_name)
+    identity = {
+        "work_copy": work, "design_name": payload.get("design_name"), "setup_name": setup_name,
+        "backend_mode": _resolve_backend_mode(payload), "request_digest": payload.get("request_digest"),
+        "content_hash": digest,
+    }
+
+    def identity_refusal():
+        return pack_error_response(operation="submit_analyze", error="action_id request identity mismatch",
+                                   state="failed", analyze_called=False), 2
+
     # Trusted idempotency: completed or in-flight reservation for same action.
     prior = load_job(ledger_key)
+    if prior is not None and prior.get("request_identity") != identity:
+        return identity_refusal()
     if prior and (
         prior.get("analyze_called")
         or prior.get("state") in {"running", "unknown", "reserved"}
@@ -507,7 +616,7 @@ def _handle_submit_analyze(payload: dict[str, Any]) -> tuple[dict[str, Any], int
         real_job = prior.get("external_job_id")
         # Never echo the store key as the SDK job id.
         if real_job in (None, "", ledger_key):
-            real_job = prior.get("sdk_external_job_id") or real_job
+            real_job = prior.get("sdk_external_job_id")
         return (
             {
                 "protocol_version": 1,
@@ -529,8 +638,6 @@ def _handle_submit_analyze(payload: dict[str, Any]) -> tuple[dict[str, Any], int
             0 if prior.get("ok", True) else 1,
         )
 
-    work = payload.get("work_copy") or payload.get("work_copy_rel")
-    setup_name = str(payload.get("setup_name") or "")
     ledger_count = _ledger_analyze_count(
         work_copy=str(work) if work else None, setup_name=setup_name
     )
@@ -563,7 +670,7 @@ def _handle_submit_analyze(payload: dict[str, Any]) -> tuple[dict[str, Any], int
             1,
         )
 
-    mode = _backend_mode()
+    mode = _resolve_backend_mode(payload)
     if mode not in {"scripted", "sdk_stub", "stub", "fake_sdk"} and not _pyaedt_available():
         return (
             {
@@ -598,6 +705,8 @@ def _handle_submit_analyze(payload: dict[str, Any]) -> tuple[dict[str, Any], int
     reserved = try_create_job(
         ledger_key,
         {
+            "request_identity": identity,
+            "design_name": identity["design_name"],
             "record_kind": "analyze_attempt",
             "analyze_reserved": True,
             "analyze_called": False,
@@ -615,6 +724,8 @@ def _handle_submit_analyze(payload: dict[str, Any]) -> tuple[dict[str, Any], int
     if not reserved:
         # Race: another worker reserved/completed — replay path.
         prior2 = load_job(ledger_key) or {}
+        if prior2.get("request_identity") != identity:
+            return identity_refusal()
         real_job = prior2.get("sdk_external_job_id") or prior2.get("external_job_id")
         if real_job == ledger_key:
             real_job = prior2.get("sdk_external_job_id")
@@ -765,6 +876,7 @@ def _handle_submit_analyze(payload: dict[str, Any]) -> tuple[dict[str, Any], int
         save_job(
             str(job_id),
             {
+                "request_identity": identity,
                 "record_kind": "solve_job",
                 "state": analyze_out.get("state") or "running",
                 "setup_name": setup_name,
@@ -848,7 +960,17 @@ def _handle_query_solve(payload: dict[str, Any]) -> dict[str, Any]:
             "release": {"status": "not_applicable"},
         }
 
-    mode = str(rec.get("backend_mode") or _backend_mode())
+    work = rec.get("work_copy")
+    for key in ("work_copy", "work_copy_rel"):
+        if not payload.get(key):
+            continue
+        requested = Path(payload[key])
+        if not requested.is_absolute() and payload.get("workspace"):
+            requested = Path(payload["workspace"]) / requested
+        if not work or requested.resolve() != Path(work).resolve():
+            return pack_error_response(operation="query_solve_status", state="unknown", analyze_called=False,
+                                       error="work_copy conflicts with job ledger")
+    mode = str(rec.get("backend_mode") or _resolve_backend_mode(payload))
     release: dict[str, Any] = {"status": "not_applicable"}
     if mode == "scripted":
         from antenna_agent.hfss.scripted import ScriptedHfssBackend
@@ -857,7 +979,6 @@ def _handle_query_solve(payload: dict[str, Any]) -> dict[str, Any]:
         q = be.query_analyze(external_job_id=str(job))
     else:
         # Fresh worker process: reopen owned work copy and query SDK — never invent succeeded.
-        work = payload.get("work_copy") or rec.get("work_copy")
         work_path = Path(str(work)) if work else None
         if work_path is None or not work_path.is_file():
             q = {
@@ -870,10 +991,13 @@ def _handle_query_solve(payload: dict[str, Any]) -> dict[str, Any]:
                 "note": "cannot confirm completion without owned work copy",
             }
         else:
+            be = None
             try:
                 be = _make_backend(
                     {
                         **payload,
+                        "backend_mode": mode,
+                        "work_copy": work,
                         "design_name": rec.get("design_name") or payload.get("design_name"),
                         "setup_name": rec.get("setup_name") or payload.get("setup_name"),
                         "aedt_version": rec.get("aedt_version")
@@ -894,8 +1018,6 @@ def _handle_query_solve(payload: dict[str, Any]) -> dict[str, Any]:
                     external_job_id=str(job),
                     setup_name=str(rec.get("setup_name") or "") or None,
                 )
-                if hasattr(be, "close_owned"):
-                    release = dict(be.close_owned() or {})
             except Exception as exc:  # noqa: BLE001
                 q = {
                     "ok": True,
@@ -907,9 +1029,13 @@ def _handle_query_solve(payload: dict[str, Any]) -> dict[str, Any]:
                     "note": "reopen/query failed; do not blind-resubmit",
                 }
 
+            finally:
+                if be is not None:
+                    release = _close_owned(be)
+
     if q.get("state") in {"succeeded", "failed", "cancelled"}:
         rec["state"] = q["state"]
-        save_job(str(job), rec)
+        save_job(str(job), {"state": rec["state"]})
 
     return {
         "protocol_version": 1,
@@ -945,7 +1071,7 @@ def _handle_cancel_solve(payload: dict[str, Any]) -> dict[str, Any]:
             "note": "unowned job; cancel not confirmed",
             "release": {"status": "not_applicable"},
         }
-    mode = str(rec.get("backend_mode") or _backend_mode())
+    mode = str(rec.get("backend_mode") or _resolve_backend_mode(payload))
     actually = False
     if mode == "scripted":
         from antenna_agent.hfss.scripted import ScriptedHfssBackend
@@ -957,7 +1083,7 @@ def _handle_cancel_solve(payload: dict[str, Any]) -> dict[str, Any]:
         actually = False
     if actually:
         rec["state"] = "cancelled"
-        save_job(str(job), rec)
+        save_job(str(job), {"state": rec["state"]})
     return {
         "protocol_version": 1,
         "ok": True,
@@ -985,7 +1111,7 @@ def _handle_export_sparams(payload: dict[str, Any]) -> tuple[dict[str, Any], int
     job = payload.get("external_job_id")
     rec = load_job(str(job) if job else None)
     # Allow export when owned job succeeded, or scripted backend with explicit allow.
-    mode = _backend_mode()
+    mode = _resolve_backend_mode(payload)
     if rec is None and mode != "scripted":
         return (
             {
@@ -1022,7 +1148,7 @@ def _handle_export_sparams(payload: dict[str, Any]) -> tuple[dict[str, Any], int
         from antenna_agent.hfss.job_store import save_job
 
         rec["state"] = "succeeded"
-        save_job(str(job), rec)
+        save_job(str(job), {"state": rec["state"]})
 
     # Live/sdk_stub require succeeded (not merely running) before export.
     if mode != "scripted" and rec is not None and str(rec.get("state")) != "succeeded":
@@ -1200,6 +1326,72 @@ def _handle_export_sparams(payload: dict[str, Any]) -> tuple[dict[str, Any], int
     return body, 0 if body["ok"] else 1
 
 
+def _handle_export_farfield(payload: dict[str, Any]) -> tuple[dict[str, Any], int]:
+    op = "export_farfield"
+    if not payload.get("policy_allow_live_export"):
+        return pack_error_response(error=f"{op} gated: policy_allow_live_export required", operation=op), 2
+
+    work = Path(str(payload.get("work_copy") or ""))
+    design_name = str(payload.get("design_name") or "")
+    setup_name = str(payload.get("setup_name") or "")
+    if not work.is_file() or not design_name.strip() or not setup_name.strip():
+        return pack_error_response(error="existing work_copy, design_name and setup_name required", operation=op), 2
+    try:
+        raw_frequency = payload.get("frequency_ghz")
+        frequency = float(raw_frequency) if raw_frequency is not None else None
+        planes = tuple(float(phi) for phi in payload.get("principal_phi_deg", (0.0, 90.0)))
+        if (frequency is not None and (not math.isfinite(frequency) or frequency <= 0)
+            or not all(math.isfinite(phi) for phi in planes)):
+            raise ValueError("frequency must be positive and all coordinates finite")
+    except (TypeError, ValueError) as exc:
+        return pack_error_response(error=str(exc), operation=op), 2
+
+    backend = None
+    release = {"status": "not_attempted"}
+    try:
+        backend = _make_backend(payload)
+        opened = backend.open_project(work_copy=str(work), design_name=design_name, non_graphical=True)
+        if opened.get("actual_design_name") != design_name:
+            raise ValueError("opened design does not match requested design")
+        read_setups = getattr(backend, "read_setups", None)
+        inventory = read_setups() if callable(read_setups) else backend.setups
+        names = [item.get("name") for item in inventory.get("items") or []]
+        if setup_name not in names:
+            raise ValueError(f"setup {setup_name!r} not found; available={names}")
+        exported = backend.export_farfield(
+            setup_name=setup_name, sweep_name=str(payload.get("sweep_name") or "Sweep1"),
+            sphere_name=str(payload.get("sphere_name") or "InfiniteSphere1"),
+            frequency_ghz=frequency, principal_phi_deg=planes,
+        )
+    except Exception as exc:  # noqa: BLE001
+        exported = {"ok": False, "errors": [f"{type(exc).__name__}: {exc}"]}
+    finally:
+        if backend is not None:
+            release = _close_owned(backend)
+
+    errors = list(exported.get("errors") or [])
+    if exported.get("ok") and release.get("status") != "succeeded":
+        errors.append("owned session release failed")
+    ok = exported.get("ok") is True and not errors
+    return {
+        **exported,
+        "protocol_version": 1, "operation": op, "ok": ok, "hfss_solved": False,
+        "analyze_called": False, "source_mode": exported.get("source_mode") or _resolve_backend_mode(payload),
+        "release": release, "errors": errors, "error": None if ok else next(iter(errors), "export failed"),
+    }, 0 if ok else 1
+
+
+def _check_build_approval(workspace: Path, target: str, digest: str) -> dict[str, Any]:
+    from antenna_agent.security.approval import require_approval
+
+    try:
+        return require_approval(
+            "build_live_project", workspace=workspace, target=target, content_hash=digest, force_token=True,
+        )
+    except (ValueError, OSError) as exc:
+        return {"ok": False, "error_type": "approval_request_invalid", "error": str(exc)}
+
+
 def _handle_build_project(payload: dict[str, Any]) -> tuple[dict[str, Any], int]:
     """Execute the same validated build and reopen workflow in the worker."""
     from antenna_agent.hfss.solver_paths import design_name_allowed
@@ -1286,11 +1478,56 @@ def _handle_build_project(payload: dict[str, Any]) -> tuple[dict[str, Any], int]
             return response(message, status="refused")
         return response(f"{type(exc).__name__}: {message}")
 
-    mode = str(payload.get("backend_mode") or _backend_mode()).strip().lower()
+    mode = _resolve_backend_mode(payload)
+    preflight = None
+    if mode == "live" or payload.get("skip_preflight") is not True:
+        from antenna_agent.modeling.preflight import preflight_check_modeling_plan
+
+        try:
+            preflight = preflight_check_modeling_plan(plan)
+        except (AttributeError, KeyError, TypeError, ValueError, ArithmeticError) as exc:
+            preflight = {"ok": False, "errors": [f"invalid modeling plan: {exc}"]}
+        if not preflight["ok"]:
+            errors = preflight["errors"]
+            report = {
+                "ok": False,
+                "preflight": preflight,
+                "release": {"status": "not_attempted", "reason": "preflight_failed"},
+                "error": {"type": "preflight_failed", "message": "; ".join(errors)},
+            }
+            result, code = response(status="refused", report=report)
+            result.update(errors=errors, error_type="preflight_failed")
+            return result, code
+
     if mode == "live":
         missing = [name for name in ("aedt_version", "expected_executable") if not payload.get(name)]
         if missing:
             return response("missing field: " + ", ".join(missing))
+    if mode == "live" or payload.get("enforce_approval") is True:
+        from antenna_agent.modeling.identity import verify_plan_identity
+
+        identity = verify_plan_identity(plan)
+        if not identity["ok"]:
+            return response(status="refused", report={
+                "ok": False, "preflight": preflight,
+                "error": {"type": "plan_identity_mismatch", "message": "; ".join(identity["errors"])},
+            })
+        if payload.get("content_hash", plan["plan_hash"]) != plan["plan_hash"]:
+            approval = {"ok": False, "error_type": "approval_hash_mismatch",
+                        "error": "request content_hash differs from the ModelingPlan"}
+        else:
+            approval = _check_build_approval(root, project_rel, plan["plan_hash"])
+        if not approval.get("ok"):
+            result, code = response(status="refused", report={
+                "ok": False, "preflight": preflight,
+                "error": {"type": approval["error_type"], "message": approval.get("error") or approval["error_type"]},
+            })
+            result.update(
+                error_type=approval["error_type"], approval=approval,
+                hint="Issue a build_live_project approval for the output path and current plan_hash.",
+            )
+            return result, code
+    if mode == "live":
         from antenna_agent.hfss.live_build import LiveBuildBackend
 
         backend = LiveBuildBackend(
@@ -1300,6 +1537,7 @@ def _handle_build_project(payload: dict[str, Any]) -> tuple[dict[str, Any], int]
             non_graphical=bool(payload.get("non_graphical", True)),
             path_alias=payload.get("path_alias") if isinstance(payload.get("path_alias"), dict) else None,
             on_session_started=progress,
+            workspace=root,
         )
     elif mode in {"scripted", "sdk_stub", "stub", "fake_sdk"}:
         backend = ScriptedBuildBackend()
@@ -1319,6 +1557,7 @@ def _handle_build_project(payload: dict[str, Any]) -> tuple[dict[str, Any], int]
         )
     except (OSError, TypeError, ValueError, AttributeError) as exc:
         return response(f"{type(exc).__name__}: {exc}")
+    report["preflight"] = preflight
     error = report.get("error") or {}
     if error.get("type") == "PathSafetyError" and str(error.get("message")).startswith("refusing to overwrite"):
         return response(str(error["message"]), status="refused", report=report)
@@ -1343,9 +1582,10 @@ def _handle_create_setup_and_sweep(payload: dict[str, Any]) -> tuple[dict[str, A
             },
             2,
         )
+    from antenna_agent.hfss.request_identity import setup_options
+
     try:
-        fmin = float(payload["fmin_ghz"])
-        fmax = float(payload["fmax_ghz"])
+        options = setup_options(payload)
     except (KeyError, TypeError, ValueError):
         return (
             {
@@ -1359,6 +1599,10 @@ def _handle_create_setup_and_sweep(payload: dict[str, Any]) -> tuple[dict[str, A
             },
             2,
         )
+    approval = _mutation_approval("create_setup_and_sweep", payload, options=options)
+    if not approval.get("ok"):
+        return _approval_refusal("create_setup_and_sweep", approval)
+
     release: dict[str, Any] = {"status": "not_attempted"}
     try:
         backend = _make_backend(payload)
@@ -1393,25 +1637,14 @@ def _handle_create_setup_and_sweep(payload: dict[str, Any]) -> tuple[dict[str, A
                 "note": "backend lacks create_setup_and_sweep; recorded as scripted ok",
             }
         else:
-            out = backend.create_setup_and_sweep(
-                setup_name=setup_name,
-                sweep_name=str(payload.get("sweep_name") or "Sweep1"),
-                fmin_ghz=fmin,
-                fmax_ghz=fmax,
-                count=int(payload.get("count") or 101),
-                solution_freq_ghz=(
-                    float(payload["solution_freq_ghz"])
-                    if payload.get("solution_freq_ghz") is not None
-                    else None
-                ),
-                max_passes=int(payload.get("max_passes") or 10),
-                max_delta_s=float(payload.get("max_delta_s") or 0.02),
-                sweep_type=str(payload.get("sweep_type") or "Interpolating"),
-            )
+            out = backend.create_setup_and_sweep(**options)
         # Persist project after setup creation.
-        if out.get("ok") and hasattr(backend, "_hfss") and getattr(backend, "_hfss", None) is not None:
+        save = getattr(getattr(backend, "_hfss", None), "save_project", None)
+        if out.get("ok") and callable(save):
             try:
-                if backend._hfss.save_project() is False:
+                if hasattr(backend, "verify_mutation_target"):
+                    backend.verify_mutation_target()
+                if save() is False:
                     raise RuntimeError("save_project returned False")
                 out["saved"] = True
             except Exception as exc:  # noqa: BLE001
@@ -1457,8 +1690,8 @@ OP_HANDLERS = {
     "query_solve_status": lambda payload: _respond(_handle_query_solve(payload or {})),
     "cancel_solve_owned": lambda payload: _respond(_handle_cancel_solve(payload or {})),
     "submit_analyze": lambda payload: _respond_tuple(_handle_submit_analyze(payload or {})),
-    "analyze": lambda payload: _respond_tuple(_handle_submit_analyze(payload or {})),
     "export_sparams": lambda payload: _respond_tuple(_handle_export_sparams(payload or {})),
+    "export_farfield": lambda payload: _respond_tuple(_handle_export_farfield(payload or {})),
     "build_project": lambda payload: _respond_tuple(_handle_build_project(payload or {})),
     "create_setup_and_sweep": lambda payload: _respond_tuple(
         _handle_create_setup_and_sweep(payload or {})

@@ -82,6 +82,8 @@ def test_w05r201_multiprocess_barrier(make_workspace):
 import json, time
 from pathlib import Path
 from antenna_agent.knowledge.manage import ingest_source
+from antenna_agent.security.approval import ApprovalGrant, set_approval_grant
+set_approval_grant(ApprovalGrant.for_test("mutate_registry", "reports/development/knowledge/registry.json", only_when_mode_off=True))
 ws = Path(r"{ws}")
 ready = Path(r"{ready}")
 disabled = Path(r"{disabled}")
@@ -102,6 +104,8 @@ print("REBUILD", json.dumps({{"ok": r.get("ok"), "reason": r.get("reason"), "sta
 import time
 from pathlib import Path
 from antenna_agent.knowledge.manage import disable_source
+from antenna_agent.security.approval import ApprovalGrant, set_approval_grant
+set_approval_grant(ApprovalGrant.for_test("mutate_registry", "reports/development/knowledge/registry.json", only_when_mode_off=True))
 ready = Path(r"{ready}")
 disabled = Path(r"{disabled}")
 for _ in range(200):

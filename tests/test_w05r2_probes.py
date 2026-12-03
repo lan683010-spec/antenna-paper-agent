@@ -290,6 +290,8 @@ def test_multiprocess_rebuild_vs_disable(make_workspace):
 from pathlib import Path
 import time
 from antenna_agent.knowledge.manage import ingest_source
+from antenna_agent.security.approval import ApprovalGrant, set_approval_grant
+set_approval_grant(ApprovalGrant.for_test("mutate_registry", "reports/development/knowledge/registry.json", only_when_mode_off=True))
 ws = Path(r"{ws}")
 barrier = Path(r"{barrier}")
 disabled = Path(r"{disabled_flag}")
@@ -312,6 +314,8 @@ print("REBUILD", json.dumps({{"ok": r.get("ok"), "reason": r.get("reason"), "sta
 from pathlib import Path
 import time
 from antenna_agent.knowledge.manage import disable_source
+from antenna_agent.security.approval import ApprovalGrant, set_approval_grant
+set_approval_grant(ApprovalGrant.for_test("mutate_registry", "reports/development/knowledge/registry.json", only_when_mode_off=True))
 barrier = Path(r"{barrier}")
 disabled = Path(r"{disabled_flag}")
 for _ in range(200):

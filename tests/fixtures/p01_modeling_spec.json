@@ -1,0 +1,642 @@
+{
+  "schema_version": "paper_modeling_spec_v1",
+  "case_id": "P01_M02_Zhao_DualPol_ME",
+  "source_pdf": "G:\\agent应用\\十篇论文测试工作区\\gemini-validation\\20261121_231124_P01_gemini\\cases\\P01_M02_Zhao_DualPol_ME\\papers\\M02_04_E8_Zhao_双极化ME相控阵扫描盲点抑制_2024.pdf",
+  "source_sha256": "a97359d1164dcd8b4f7cc01153d1d90be719e5b7c6d6fcc98379d37786f61a27",
+  "extractor": {
+    "backend": "openai_compatible_vision",
+    "provider": "gemini",
+    "model": "gemini-3.5-flash-lite",
+    "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+    "pages_rendered": [
+      2,
+      3
+    ],
+    "dpi": 300
+  },
+  "antenna_type": "dual_polarized_me_dipole_si",
+  "frequency_band_ghz": {
+    "f_min": 23.5,
+    "f_max": 36.7,
+    "f0": 28.0,
+    "provenance": "paper_explicit",
+    "source_ref": "p3 Section II-B simulated element impedance band",
+    "f0_provenance": "engineering_assumption",
+    "f0_source_ref": "28 GHz appears in p3 Fig. 2 current-distribution example; choosing it as modeling reference frequency is an assumption, not a stated band center."
+  },
+  "target_metrics": {
+    "element_s11_band_ghz": [
+      23.5,
+      36.7
+    ],
+    "element_s11_threshold_db": -10.0,
+    "element_isolation_db": 25.0,
+    "element_gain_dbi": [
+      6.0,
+      6.1
+    ],
+    "array_size": "8x8",
+    "array_active_s11_band_ghz": [
+      24.0,
+      33.0
+    ],
+    "array_scan_range_deg": 60.0,
+    "element_isolation_band_ghz": [
+      23.5,
+      34.0
+    ],
+    "array_active_s11_threshold_db": -10.0,
+    "array_scan_range_band_ghz": [
+      24.0,
+      31.5
+    ],
+    "array_scan_range_interpretation": "Plus/minus 60 degrees for both polarizations as summarized in p1 abstract; scan range is frequency dependent, not 60 degrees across 24-34 GHz.",
+    "metric_evidence": {
+      "element": {
+        "provenance": "paper_explicit",
+        "source_ref": "p3 Section II-B; gains are maxima for V/H polarization, not a min-max interval"
+      },
+      "array_active": {
+        "provenance": "paper_explicit",
+        "source_ref": "p6 Fig. 15 discussion: simulated INFINITE periodic array at broadside; do not treat as measured finite 8x8 S11"
+      },
+      "array_scan": {
+        "provenance": "paper_explicit",
+        "source_ref": "p1 abstract: +/-60 deg 24-31.5 GHz, +/-53 deg at 32 GHz, +/-40 deg at upper band; p7 simulated summary uses 24-31 GHz for +/-60 deg"
+      }
+    }
+  },
+  "stackup": [
+    {
+      "layer_id": "Substrate 3",
+      "order_bottom_to_top": 1,
+      "material": "Rogers RO4350B",
+      "permittivity": 3.66,
+      "loss_tangent": null,
+      "thickness_mm": 0.338,
+      "role": "substrate",
+      "provenance": "paper_explicit",
+      "source_ref": "p2 Section II-A material paragraph; Fig. 1(c) confirms Substrate 3 below 2 below 1; bonding films between laminates",
+      "paper_material": "Rogers 4350",
+      "material_provenance": "engineering_assumption",
+      "material_source_ref": "User-requested grade mapping; p2 only says Rogers 4350 / Rogers 4450, suffix B/F is not printed.",
+      "permittivity_provenance": "paper_explicit",
+      "loss_tangent_provenance": "unknown"
+    },
+    {
+      "layer_id": "Bonding Film 2",
+      "order_bottom_to_top": 2,
+      "material": "Rogers RO4450F",
+      "permittivity": null,
+      "loss_tangent": null,
+      "thickness_mm": 0.202,
+      "role": "bonding_layer",
+      "provenance": "paper_explicit",
+      "source_ref": "p2 Section II-A material paragraph; Fig. 1(c) confirms Substrate 3 below 2 below 1; bonding films between laminates",
+      "paper_material": "Rogers 4450",
+      "material_provenance": "engineering_assumption",
+      "material_source_ref": "User-requested grade mapping; p2 only says Rogers 4350 / Rogers 4450, suffix B/F is not printed.",
+      "permittivity_provenance": "unknown",
+      "loss_tangent_provenance": "unknown"
+    },
+    {
+      "layer_id": "Substrate 2",
+      "order_bottom_to_top": 3,
+      "material": "Rogers RO4350B",
+      "permittivity": 3.66,
+      "loss_tangent": null,
+      "thickness_mm": 0.422,
+      "role": "substrate",
+      "provenance": "paper_explicit",
+      "source_ref": "p2 Section II-A material paragraph; Fig. 1(c) confirms Substrate 3 below 2 below 1; bonding films between laminates",
+      "paper_material": "Rogers 4350",
+      "material_provenance": "engineering_assumption",
+      "material_source_ref": "User-requested grade mapping; p2 only says Rogers 4350 / Rogers 4450, suffix B/F is not printed.",
+      "permittivity_provenance": "paper_explicit",
+      "loss_tangent_provenance": "unknown"
+    },
+    {
+      "layer_id": "Bonding Film 1",
+      "order_bottom_to_top": 4,
+      "material": "Rogers RO4450F",
+      "permittivity": null,
+      "loss_tangent": null,
+      "thickness_mm": 0.202,
+      "role": "bonding_layer",
+      "provenance": "paper_explicit",
+      "source_ref": "p2 Section II-A material paragraph; Fig. 1(c) confirms Substrate 3 below 2 below 1; bonding films between laminates",
+      "paper_material": "Rogers 4450",
+      "material_provenance": "engineering_assumption",
+      "material_source_ref": "User-requested grade mapping; p2 only says Rogers 4350 / Rogers 4450, suffix B/F is not printed.",
+      "permittivity_provenance": "unknown",
+      "loss_tangent_provenance": "unknown"
+    },
+    {
+      "layer_id": "Substrate 1",
+      "order_bottom_to_top": 5,
+      "material": "Rogers RO4350B",
+      "permittivity": 3.66,
+      "loss_tangent": null,
+      "thickness_mm": 0.254,
+      "role": "substrate",
+      "provenance": "paper_explicit",
+      "source_ref": "p2 Section II-A material paragraph; Fig. 1(c) confirms Substrate 3 below 2 below 1; bonding films between laminates",
+      "paper_material": "Rogers 4350",
+      "material_provenance": "engineering_assumption",
+      "material_source_ref": "User-requested grade mapping; p2 only says Rogers 4350 / Rogers 4450, suffix B/F is not printed.",
+      "permittivity_provenance": "paper_explicit",
+      "loss_tangent_provenance": "unknown"
+    }
+  ],
+  "parameters": {
+    "l1": {
+      "value": 1.0,
+      "unit": "mm",
+      "description": "Fig. 1(b): x-direction center-to-center separation of the two inner columns of patch-to-ground shorting pins across the central gap; dashed extensions pass through those pin centers. It is NOT the patch side length.",
+      "provenance": "paper_explicit",
+      "source_ref": "p2 Table I; p2 Fig. 1(b)",
+      "geometry_provenance": "paper_explicit",
+      "verification_geometry": {
+        "description": "Center-to-center distance between the inner metallic pins of adjacent horizontal patches along the x or y axis",
+        "source_ref": "Fig. 1(b)",
+        "geometry_provenance": "paper_explicit",
+        "uncertainty": "none"
+      },
+      "geometry_review": {
+        "method": "visual inspection of original PDF renders at 300/600 DPI plus p2 prose",
+        "source_ref": "p2 Table I; p2 Fig. 1(b)",
+        "status": "reviewed"
+      }
+    },
+    "ld": {
+      "value": 1.3,
+      "unit": "mm",
+      "description": "Fig. 1(b): y-direction outer side length of one horizontal radiator patch, from its upper to lower outer edges. Four square patch footprints carry edge slits and meander connections; detailed slit geometry is not completely dimensioned.",
+      "provenance": "paper_explicit",
+      "source_ref": "p2 Table I; p2 Fig. 1(b)",
+      "geometry_provenance": "paper_explicit",
+      "verification_geometry": {
+        "description": "Side length of the square horizontal patch excluding meander structures",
+        "source_ref": "Fig. 1(b)",
+        "geometry_provenance": "paper_explicit",
+        "uncertainty": "none"
+      },
+      "geometry_review": {
+        "method": "visual inspection of original PDF renders at 300/600 DPI plus p2 prose",
+        "source_ref": "p2 Table I; p2 Fig. 1(b)",
+        "status": "reviewed"
+      }
+    },
+    "w1": {
+      "value": 0.65,
+      "unit": "mm",
+      "description": "Fig. 1(b): clear y-direction gap between facing edges of the upper and lower radiator patches. Arrowheads terminate on the patch edges, NOT on the feed pads.",
+      "provenance": "paper_explicit",
+      "source_ref": "p2 Table I; p2 Fig. 1(b)",
+      "geometry_provenance": "paper_explicit",
+      "verification_geometry": {
+        "description": "Gap width between the two central circular feed pads of the L-shaped probes",
+        "source_ref": "Fig. 1(b)",
+        "geometry_provenance": "paper_explicit",
+        "uncertainty": "none"
+      },
+      "geometry_review": {
+        "method": "visual inspection of original PDF renders at 300/600 DPI plus p2 prose",
+        "source_ref": "p2 Table I; p2 Fig. 1(b)",
+        "status": "corrected_second_pass"
+      }
+    },
+    "ls": {
+      "value": 1.9,
+      "unit": "mm",
+      "description": "Fig. 1(b): long dimension of a rectangular air groove; right-hand vertical arrow spans its upper and lower ends. Four such grooves surround the radiator.",
+      "provenance": "paper_explicit",
+      "source_ref": "p2 Table I; p2 Fig. 1(b)",
+      "geometry_provenance": "paper_explicit",
+      "verification_geometry": {
+        "description": "Length of the rectangular air groove slot",
+        "source_ref": "Fig. 1(b)",
+        "geometry_provenance": "paper_explicit",
+        "uncertainty": "none"
+      },
+      "geometry_review": {
+        "method": "visual inspection of original PDF renders at 300/600 DPI plus p2 prose",
+        "source_ref": "p2 Table I; p2 Fig. 1(b)",
+        "status": "reviewed"
+      }
+    },
+    "ws": {
+      "value": 0.25,
+      "unit": "mm",
+      "description": "Fig. 1(b): short transverse width of a rectangular air groove; horizontal arrow spans the two sidewalls of the right-hand groove.",
+      "provenance": "paper_explicit",
+      "source_ref": "p2 Table I; p2 Fig. 1(b)",
+      "geometry_provenance": "paper_explicit",
+      "verification_geometry": {
+        "description": "Width of the rectangular air groove slot",
+        "source_ref": "Fig. 1(b)",
+        "geometry_provenance": "paper_explicit",
+        "uncertainty": "none"
+      },
+      "geometry_review": {
+        "method": "visual inspection of original PDF renders at 300/600 DPI plus p2 prose",
+        "source_ref": "p2 Table I; p2 Fig. 1(b)",
+        "status": "reviewed"
+      }
+    },
+    "d": {
+      "value": 4.4,
+      "unit": "mm",
+      "description": "Element spacing (array lattice pitch), explicitly named in p3 Eq. (2) explanation and p6 Section IV-A. Fig. 1(b) dimension spans the outer ends of the grounded-strip structure. The drawn gray substrate margin is not independently dimensioned.",
+      "provenance": "paper_explicit",
+      "source_ref": "p2 Table I; p2 Fig. 1(b)",
+      "geometry_provenance": "paper_explicit",
+      "verification_geometry": {
+        "description": "Total outer length of the cross-shaped grounded strip frame",
+        "source_ref": "Fig. 1(b)",
+        "geometry_provenance": "paper_explicit",
+        "uncertainty": "none"
+      },
+      "geometry_review": {
+        "method": "visual inspection of original PDF renders at 300/600 DPI plus p2 prose",
+        "source_ref": "p2 Table I; p2 Fig. 1(b)",
+        "status": "reviewed_with_limitations"
+      }
+    },
+    "lp1": {
+      "value": 2.0,
+      "unit": "mm",
+      "description": "Fig. 1(b): in-plane length of the brown Port 1 L-probe arm, along +y, from the vertical feed-pin center to the free arm end. This is not the vertical probe height.",
+      "provenance": "paper_explicit",
+      "source_ref": "p2 Table I; p2 Fig. 1(b)",
+      "geometry_provenance": "paper_explicit",
+      "verification_geometry": {
+        "description": "Length of the horizontal arm of the brown L-shaped probe (Port 1) from feed pin center to arm end",
+        "source_ref": "Fig. 1(b)",
+        "geometry_provenance": "paper_explicit",
+        "uncertainty": "none"
+      },
+      "geometry_review": {
+        "method": "visual inspection of original PDF renders at 300/600 DPI plus p2 prose",
+        "source_ref": "p2 Table I; p2 Fig. 1(b)",
+        "status": "reviewed"
+      }
+    },
+    "wp1": {
+      "value": 0.25,
+      "unit": "mm",
+      "description": "Fig. 1(b): y-direction width of the GREEN Port 2 horizontal (+x) probe arm. The drawing pairs this width with lp2; do not assume matching numeral means the same physical arm.",
+      "provenance": "paper_explicit",
+      "source_ref": "p2 Table I; p2 Fig. 1(b)",
+      "geometry_provenance": "paper_explicit",
+      "verification_geometry": {
+        "description": "Width of the horizontal arm of the green L-shaped probe (Port 2)",
+        "source_ref": "Fig. 1(b)",
+        "geometry_provenance": "paper_explicit",
+        "uncertainty": "none"
+      },
+      "geometry_review": {
+        "method": "visual inspection of original PDF renders at 300/600 DPI plus p2 prose",
+        "source_ref": "p2 Table I; p2 Fig. 1(b)",
+        "status": "reviewed"
+      }
+    },
+    "lp2": {
+      "value": 1.65,
+      "unit": "mm",
+      "description": "Fig. 1(b): in-plane length of the green Port 2 L-probe arm along +x, between the feed-pin center and the free end, indicated by dashed extensions below the drawing.",
+      "provenance": "paper_explicit",
+      "source_ref": "p2 Table I; p2 Fig. 1(b)",
+      "geometry_provenance": "paper_explicit",
+      "verification_geometry": {
+        "description": "Length of the horizontal arm of the green L-shaped probe (Port 2) from feed pin center to arm end",
+        "source_ref": "Fig. 1(b)",
+        "geometry_provenance": "paper_explicit",
+        "uncertainty": "none"
+      },
+      "geometry_review": {
+        "method": "visual inspection of original PDF renders at 300/600 DPI plus p2 prose",
+        "source_ref": "p2 Table I; p2 Fig. 1(b)",
+        "status": "reviewed"
+      }
+    },
+    "wp2": {
+      "value": 0.35,
+      "unit": "mm",
+      "description": "Fig. 1(b): x-direction width of the BROWN Port 1 horizontal (+y) probe arm. Its dashed extensions terminate on the brown arm side edges; this width pairs geometrically with lp1.",
+      "provenance": "paper_explicit",
+      "source_ref": "p2 Table I; p2 Fig. 1(b)",
+      "geometry_provenance": "paper_explicit",
+      "verification_geometry": {
+        "description": "Width of the horizontal arm of the brown L-shaped probe (Port 1)",
+        "source_ref": "Fig. 1(b)",
+        "geometry_provenance": "paper_explicit",
+        "uncertainty": "none"
+      },
+      "geometry_review": {
+        "method": "visual inspection of original PDF renders at 300/600 DPI plus p2 prose",
+        "source_ref": "p2 Table I; p2 Fig. 1(b)",
+        "status": "reviewed"
+      }
+    },
+    "dp": {
+      "value": 0.2,
+      "unit": "mm",
+      "description": "Fig. 1(c): diameter of the vertical feed pin of an L-shaped excitation probe (central brown conductor).",
+      "provenance": "paper_explicit",
+      "source_ref": "p2 Table I; p2 Fig. 1(c)",
+      "geometry_provenance": "paper_explicit",
+      "verification_geometry": {
+        "description": "Diameter of the vertical feed pins for the L-shaped probes",
+        "source_ref": "Fig. 1(c)",
+        "geometry_provenance": "paper_explicit",
+        "uncertainty": "none"
+      },
+      "geometry_review": {
+        "method": "visual inspection of original PDF renders at 300/600 DPI plus p2 prose",
+        "source_ref": "p2 Table I; p2 Fig. 1(c)",
+        "status": "reviewed"
+      }
+    },
+    "dp1": {
+      "value": 0.15,
+      "unit": "mm",
+      "description": "Fig. 1(c): diameter of each full-height metallic shorting pin connecting a horizontal radiator patch to the ground plane; p2 prose specifies three pins per patch.",
+      "provenance": "paper_explicit",
+      "source_ref": "p2 Table I; p2 Fig. 1(c)",
+      "geometry_provenance": "paper_explicit",
+      "verification_geometry": {
+        "description": "Diameter of the main metallic pins supporting the horizontal patches",
+        "source_ref": "Fig. 1(c)",
+        "geometry_provenance": "paper_explicit",
+        "uncertainty": "none"
+      },
+      "geometry_review": {
+        "method": "visual inspection of original PDF renders at 300/600 DPI plus p2 prose",
+        "source_ref": "p2 Table I; p2 Fig. 1(c)",
+        "status": "reviewed"
+      }
+    },
+    "dp2": {
+      "value": 0.15,
+      "unit": "mm",
+      "description": "Fig. 1(c): diameter shared by the short vias in the Substrate 1 meander structures and the blind grounding pins through Substrate 3. P2 prose specifies five blind pins per grounded strip.",
+      "provenance": "paper_explicit",
+      "source_ref": "p2 Table I; p2 Fig. 1(c)",
+      "geometry_provenance": "paper_explicit",
+      "verification_geometry": {
+        "description": "Diameter of the small vias used in meander structures and grounded strips",
+        "source_ref": "Fig. 1(c)",
+        "geometry_provenance": "paper_explicit",
+        "uncertainty": "none"
+      },
+      "geometry_review": {
+        "method": "visual inspection of original PDF renders at 300/600 DPI plus p2 prose",
+        "source_ref": "p2 Table I; p2 Fig. 1(c)",
+        "status": "reviewed"
+      }
+    },
+    "dps": {
+      "value": 0.5,
+      "unit": "mm",
+      "description": "Fig. 1(b): center-to-center pitch of the two blue meander vias along an outer patch edge (vertical dimension at the lower-left patch). It does not specify all meander slit widths or all via coordinates.",
+      "provenance": "paper_explicit",
+      "source_ref": "p2 Table I; p2 Fig. 1(b)",
+      "geometry_provenance": "paper_explicit",
+      "verification_geometry": {
+        "description": "Vertical pitch (center-to-center distance) between small vias in the meander structure",
+        "source_ref": "Fig. 1(b)",
+        "geometry_provenance": "paper_explicit",
+        "uncertainty": "none"
+      },
+      "geometry_review": {
+        "method": "visual inspection of original PDF renders at 300/600 DPI plus p2 prose",
+        "source_ref": "p2 Table I; p2 Fig. 1(b)",
+        "status": "reviewed"
+      }
+    },
+    "dps1": {
+      "value": 0.35,
+      "unit": "mm",
+      "description": "Fig. 1(b): center-to-center spacing of the two adjacent full-height shorting pins in the indicated patch (horizontal dimension at the lower-right patch). Three shorting pins form the patch grounding connection.",
+      "provenance": "paper_explicit",
+      "source_ref": "p2 Table I; p2 Fig. 1(b)",
+      "geometry_provenance": "paper_explicit",
+      "verification_geometry": {
+        "description": "Horizontal pitch (center-to-center distance) between the two main metallic pins on a single patch",
+        "source_ref": "Fig. 1(b)",
+        "geometry_provenance": "paper_explicit",
+        "uncertainty": "none"
+      },
+      "geometry_review": {
+        "method": "visual inspection of original PDF renders at 300/600 DPI plus p2 prose",
+        "source_ref": "p2 Table I; p2 Fig. 1(b)",
+        "status": "reviewed"
+      }
+    },
+    "sd": {
+      "value": 0.45,
+      "unit": "mm",
+      "description": "Fig. 1(b): x-direction offset from the outer edge of the right vertical grounded strip to the aligned outer edge of the right air groove / end of the upper horizontal strip extension. The arrow endpoints are visible; assigning sd solely to a strip-extension length is interpretation, not an independent complete strip CAD definition.",
+      "provenance": "paper_explicit",
+      "source_ref": "p2 Table I; p2 Fig. 1(b)",
+      "geometry_provenance": "derived",
+      "verification_geometry": {
+        "description": "Offset distance from the outer edge of the grounded strip to the outer edge of the air groove",
+        "source_ref": "Fig. 1(b)",
+        "geometry_provenance": "paper_explicit",
+        "uncertainty": "none"
+      },
+      "geometry_review": {
+        "method": "visual inspection of original PDF renders at 300/600 DPI plus p2 prose",
+        "source_ref": "p2 Table I; p2 Fig. 1(b)",
+        "status": "reviewed_with_limitations"
+      },
+      "geometry_uncertainty": "Arrow endpoint interpretation retained; groove-to-strip exact alignment and unlabelled strip width/coordinates still require explicit modeling decisions."
+    },
+    "h1": {
+      "value": 0.254,
+      "unit": "mm",
+      "description": "Thickness of Substrate 1; dielectric thickness only, excluding adjacent 0.202 mm bonding films.",
+      "provenance": "paper_explicit",
+      "source_ref": "p2 Section II-A material paragraph; Fig. 1(c)"
+    },
+    "h2": {
+      "value": 0.422,
+      "unit": "mm",
+      "description": "Thickness of Substrate 2; dielectric thickness only, excluding adjacent 0.202 mm bonding films.",
+      "provenance": "paper_explicit",
+      "source_ref": "p2 Section II-A material paragraph; Fig. 1(c)"
+    },
+    "h3": {
+      "value": 0.338,
+      "unit": "mm",
+      "description": "Thickness of Substrate 3; dielectric thickness only, excluding adjacent 0.202 mm bonding films.",
+      "provenance": "paper_explicit",
+      "source_ref": "p2 Section II-A material paragraph; Fig. 1(c)"
+    }
+  },
+  "topology_notes": {
+    "radiator": "Four slit-bearing horizontal patches on top of Substrate 1 form two orthogonal electric dipoles. Three full-height shorting pins per patch connect to bottom ground to form the magnetic-dipole counterpart. Edge meanders use short vias through Substrate 1 and traces at its faces. ld=1.3 mm is patch outer side length; l1=1 mm is inner grounding-pin-column separation; w1=.65 mm is the inter-patch gap. Slit widths, trace widths and detailed meander contour are not fully specified.",
+    "feed": "Two orthogonal L-shaped probes: brown Port 1 arm is +y with lp1=2 mm and wp2=.35 mm; green Port 2 arm is +x with lp2=1.65 mm and wp1=.25 mm. Feed pin diameter dp=.2 mm. Fig. 1(c) depicts the brown arm at the upper Substrate 1 face and green arm near its lower face; they have unequal heights. Exact copper reference planes, pad/antipad diameters and vertical feed dimensions are not numerically specified; do not assume both arms are at top of Substrate 2.",
+    "vias": "12 patch-to-ground full-height pins (3 per patch), dp1=.15 mm. Meander vias through Substrate 1 and grounded-strip blind pins through Substrate 3 use dp2=.15 mm. Four grounded strips each have five blind pins according to p2 prose. dps=.5 mm and dps1=.35 mm locate selected neighboring vias, not a full absolute coordinate list.",
+    "blindness_mitigation": "Meanders miniaturize the dipoles. Four metal strips at the top of Substrate 3 are grounded through five blind pins each. Four air grooves of ls=1.9 mm by ws=.25 mm surround the radiator and traverse the dielectric stack as depicted in Fig. 1(c). Exact grounded-strip widths, some blind-pin locations, groove offsets and copper thickness remain unresolved.",
+    "coordinate_conventions": "Fig. 1(b): x right, y up; Fig. 1(c): x right, z up from the bottom ground. Bottom-to-top dielectric order is h3=.338, film=.202, h2=.422, film=.202, h1=.254 mm, total 1.418 mm excluding metal. A centered x/y origin and z=0 ground reference are downstream engineering conventions, not paper-specified absolute coordinates. d=4.4 mm is array pitch, not evidence of the gray drawing substrate outer dimensions."
+  },
+  "unknowns": [
+    {
+      "kind": "material_grade_assumption",
+      "detail": "RO4350B / RO4450F are user-requested material aliases; paper explicitly specifies only Rogers 4350 / Rogers 4450. Suffix grades are unverified."
+    },
+    {
+      "kind": "missing_material_property",
+      "detail": "All dielectric loss tangents, and permittivity of both Rogers 4450 bonding layers, are absent from supplied paper material text; retained as null. No vendor defaults inserted."
+    },
+    {
+      "kind": "geometry_uncertainty",
+      "symbol": "sd",
+      "detail": "Arrow endpoint interpretation retained; groove-to-strip exact alignment and unlabelled strip width/coordinates still require explicit modeling decisions."
+    },
+    {
+      "kind": "missing_geometry",
+      "detail": "Detailed meander/slit widths and outlines, grounded-strip widths, all absolute via/blind-via positions, groove offsets, feed-pad/antipad dimensions, copper thickness and finite substrate outline are not fully dimensioned."
+    },
+    {
+      "kind": "feed_height_uncertainty",
+      "detail": "Unequal heights and interface relationships are visible, but exact copper reference planes and feed heights are not tabulated. Second-pass statement that both arms lie on top of Substrate 2 was rejected by Fig. 1(c) inspection."
+    },
+    {
+      "kind": "reference_frequency_assumption",
+      "detail": "f0=28 GHz is a chosen reference illustrated by Fig. 2, not a paper-declared center frequency."
+    },
+    {
+      "kind": "resolved_model_disagreement",
+      "symbol": "w1",
+      "detail": "Second pass called w1 a gap between feed pads. Dimension arrowheads terminate on facing patch edges; corrected to inter-patch gap. Original provider description retained in verification report."
+    },
+    {
+      "kind": "metric_scope",
+      "detail": "24-33 GHz active reflection band belongs to simulated infinite periodic array at broadside; +/-60 degree finite-array scan range is frequency limited. These are paper targets, not reproduced solver results."
+    }
+  ],
+  "raw_vision_tables": [
+    {
+      "table_id": "Table I",
+      "page": 2,
+      "rows": [
+        {
+          "symbol": "l1",
+          "value": 1.0,
+          "unit": "mm",
+          "source_ref": "Page 2, Table I",
+          "raw_value": "1"
+        },
+        {
+          "symbol": "ld",
+          "value": 1.3,
+          "unit": "mm",
+          "source_ref": "Page 2, Table I",
+          "raw_value": "1.3"
+        },
+        {
+          "symbol": "w1",
+          "value": 0.65,
+          "unit": "mm",
+          "source_ref": "Page 2, Table I",
+          "raw_value": "0.65"
+        },
+        {
+          "symbol": "ls",
+          "value": 1.9,
+          "unit": "mm",
+          "source_ref": "Page 2, Table I",
+          "raw_value": "1.9"
+        },
+        {
+          "symbol": "ws",
+          "value": 0.25,
+          "unit": "mm",
+          "source_ref": "Page 2, Table I",
+          "raw_value": "0.25"
+        },
+        {
+          "symbol": "d",
+          "value": 4.4,
+          "unit": "mm",
+          "source_ref": "Page 2, Table I",
+          "raw_value": "4.4"
+        },
+        {
+          "symbol": "lp1",
+          "value": 2.0,
+          "unit": "mm",
+          "source_ref": "Page 2, Table I",
+          "raw_value": "2"
+        },
+        {
+          "symbol": "wp1",
+          "value": 0.25,
+          "unit": "mm",
+          "source_ref": "Page 2, Table I",
+          "raw_value": "0.25"
+        },
+        {
+          "symbol": "lp2",
+          "value": 1.65,
+          "unit": "mm",
+          "source_ref": "Page 2, Table I",
+          "raw_value": "1.65"
+        },
+        {
+          "symbol": "wp2",
+          "value": 0.35,
+          "unit": "mm",
+          "source_ref": "Page 2, Table I",
+          "raw_value": "0.35"
+        },
+        {
+          "symbol": "dp",
+          "value": 0.2,
+          "unit": "mm",
+          "source_ref": "Page 2, Table I",
+          "raw_value": "0.2"
+        },
+        {
+          "symbol": "dp1",
+          "value": 0.15,
+          "unit": "mm",
+          "source_ref": "Page 2, Table I",
+          "raw_value": "0.15"
+        },
+        {
+          "symbol": "dp2",
+          "value": 0.15,
+          "unit": "mm",
+          "source_ref": "Page 2, Table I",
+          "raw_value": "0.15"
+        },
+        {
+          "symbol": "dps",
+          "value": 0.5,
+          "unit": "mm",
+          "source_ref": "Page 2, Table I",
+          "raw_value": "0.5"
+        },
+        {
+          "symbol": "dps1",
+          "value": 0.35,
+          "unit": "mm",
+          "source_ref": "Page 2, Table I",
+          "raw_value": "0.35"
+        },
+        {
+          "symbol": "sd",
+          "value": 0.45,
+          "unit": "mm",
+          "source_ref": "Page 2, Table I",
+          "raw_value": "0.45"
+        }
+      ]
+    }
+  ]
+}

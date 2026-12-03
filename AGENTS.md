@@ -24,3 +24,8 @@ Canonical source: **`开发文档/README.md`** (index + rules). Read it before w
 - Evidence rule: never claim "passed" or "fixed" without a command, path, or number. Write "unverified" instead. Keep offline results separate from live-environment results.
 - Review documents separate facts from judgement; mark judgements as advisory and never present a suggestion as a decision.
 - After adding a document, add one row to the index and update its number table in the same turn.
+
+## Universal antenna modeling policy
+
+- Per-paper Python modeling scripts, paper-specific builder functions, and paper-specific family registrations are strictly prohibited throughout this repository.
+- Express all antenna modeling as declarative `antenna_recipe_v1` blueprints through `universal_recipe.py`, `universal_presets.py`, and `dispatcher.py`. The five existing synthetic W04/W05/offline-demo families are frozen regression baselines. Do not extend them with paper-specific logic.

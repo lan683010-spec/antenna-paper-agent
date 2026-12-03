@@ -39,6 +39,8 @@ def attach_plan_digest(plan: dict[str, Any]) -> dict[str, Any]:
 def plan_content_digest(plan: dict[str, Any]) -> str:
     """Digest of executable plan content + dependency_hash (not runtime flags)."""
     body = {key: plan.get(key) for key in PLAN_DIGEST_FIELDS}
+    if "assumptions" in plan:
+        body["assumptions"] = plan["assumptions"]
     return sha256_text(canonical_json(body))
 
 

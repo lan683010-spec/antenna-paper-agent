@@ -27,6 +27,8 @@ APPROVAL_OPS: frozenset[str] = frozenset(
         "create_work_copy",
         "publish_knowledge_vector",
         "mutate_registry",
+        "build_live_project",
+        "create_setup_and_sweep",
         "submit_live_solve",
         "delete_native_project",
     }
@@ -41,12 +43,23 @@ OP_LEVEL: dict[str, int] = {
     "create_work_copy": 3,
     "publish_knowledge_vector": 3,
     "mutate_registry": 3,
+    "build_live_project": 3,
+    "create_setup_and_sweep": 3,
     "submit_live_solve": 4,
     "delete_native_project": 5,
 }
 
+_HIGH_RISK = frozenset({
+    "create_work_copy", "delete_native_project", "mutate_registry", "build_live_project",
+    "create_setup_and_sweep", "submit_live_solve",
+})
+
 OPS_REQUIRE_CONTENT_HASH: frozenset[str] = frozenset(
     {
+        "create_work_copy",
+        "delete_native_project",
+        "build_live_project",
+        "create_setup_and_sweep",
         "submit_live_solve",
         "publish_knowledge_vector",
         "mutate_registry",
@@ -73,16 +86,20 @@ class ApprovalDenied(Exception):
 class ApprovalGrant:
     """Explicit in-test waiver; never persisted and not available outside pytest."""
 
-    def __init__(self, pairs: frozenset[tuple[str, str]]) -> None:
+    def __init__(self, pairs: frozenset[tuple[str, str]], *, only_when_mode_off: bool = False) -> None:
         self._pairs = pairs
+        self.only_when_mode_off = bool(only_when_mode_off)
 
     @classmethod
-    def for_test(cls, op: str, target: str) -> ApprovalGrant:
+    def for_test(cls, op: str, target: str, *, only_when_mode_off: bool = False) -> ApprovalGrant:
         if not os.environ.get("PYTEST_CURRENT_TEST"):
             raise RuntimeError("test-only factory")
         if op not in APPROVAL_OPS:
             raise ValueError(f"unknown approval op: {op!r}")
-        return cls(frozenset({(op, normalize_target(target))}))
+        return cls(
+            frozenset({(op, normalize_target(target))}),
+            only_when_mode_off=only_when_mode_off,
+        )
 
     def allows(self, op: str, target: str) -> bool:
         return (op, normalize_target(target)) in self._pairs
@@ -119,7 +136,7 @@ def set_approval_mode(workspace: Path, mode: str) -> dict[str, Any]:
     if mode == "off":
         import warnings
 
-        warnings.warn("approval_mode=off: all side-effect gates disabled", stacklevel=2)
+        warnings.warn("approval_mode=off: approval gates that do not require an explicit token are disabled", stacklevel=2)
     payload = {"owner": _APPROVAL_OWNER, "mode": mode, "updated_at": _utc_now()}
     replace_owned_pointer_file(
         path,
@@ -145,49 +162,64 @@ def _external_trust_dir(workspace: Path) -> Path | None:
     if not raw:
         return None
     root = Path(raw).expanduser()
+    if not root.is_absolute() or root.resolve().is_relative_to(workspace.resolve()):
+        raise ValueError("operator trust directory must be absolute and outside the workspace")
     ws_id = sha256_text(str(workspace.resolve()))[:16]
-    return root / ws_id
+    ext = root / ws_id
+    for part in (ext, *ext.parents):
+        if part.is_symlink() or getattr(part, "is_junction", lambda: False)() or (
+            part.exists() and not part.is_dir()
+        ):
+            raise ValueError("invalid operator trust directory")
+    if ext.resolve().is_relative_to(workspace.resolve()):
+        raise ValueError("operator trust directory overlaps workspace")
+    for part in (root, ext):
+        if part.exists() and os.name == "posix":
+            st = part.stat()
+            if st.st_uid != os.geteuid() or st.st_mode & 0o022:
+                raise ValueError("unsafe operator trust directory permissions")
+    return ext
+
+
+def _valid_anchor(path: Path, key: Path, isolation: str) -> bool:
+    for file in (path, key):
+        if file.is_symlink() or not file.is_file() or file.stat().st_nlink != 1:
+            return False
+        if isolation == "external" and os.name == "posix":
+            st = file.stat()
+            if st.st_uid != os.geteuid() or st.st_mode & (0o077 if file == key else 0o022):
+                return False
+    data = json.loads(path.read_text(encoding="utf-8"))
+    sig_key = key.read_bytes()
+    return (isinstance(data, dict) and data.get("owner") == _APPROVAL_OWNER
+            and data.get("isolation") == isolation and len(sig_key) == 32
+            and data.get("signing_key_sha256") == sha256_bytes(sig_key)
+            and _verify_signature(data, sig_key))
 
 
 def operator_trust_isolated(workspace: Path) -> bool:
-    """True when signing material is outside the writable data workspace."""
-    ext = _external_trust_dir(workspace)
-    if ext is not None and ext.is_dir():
-        return True
-    return bool(os.environ.get("PYTEST_CURRENT_TEST"))
+    try:
+        ext = _external_trust_dir(workspace)
+        return ext is not None and _valid_anchor(ext / "trust_anchor.json", ext / ".signing_key", "external")
+    except (ValueError, OSError):
+        return False
 
 
 def trust_established(workspace: Path) -> bool:
-    ext = _external_trust_dir(workspace)
-    if ext is not None:
-        path = ext / "trust_anchor.json"
-        key = ext / ".signing_key"
-    else:
-        path = resolve_under_workspace(workspace, _TRUST_REL)
-        key = path.parent / ".signing_key"
-    if not path.is_file() or not key.is_file():
-        return False
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        ext = _external_trust_dir(workspace)
+        if ext is not None:
+            return _valid_anchor(ext / "trust_anchor.json", ext / ".signing_key", "external")
+        path = resolve_under_workspace(workspace, _TRUST_REL)
+        return _valid_anchor(path, path.parent / ".signing_key", "workspace_bootstrap")
+    except (ValueError, OSError):
         return False
-    if not isinstance(data, dict) or data.get("owner") != _APPROVAL_OWNER:
-        return False
-    expected = sha256_file(key)
-    if data.get("signing_key_sha256") != expected:
-        return False
-    sig_key = key.read_bytes()
-    if not _verify_signature(data, sig_key):
-        return False
-    if not operator_trust_isolated(workspace) and data.get("isolation") != "workspace_bootstrap":
-        return False
-    return True
 
 
 def _trust_paths(workspace: Path) -> tuple[Path, Path]:
     ext = _external_trust_dir(workspace)
     if ext is not None:
-        ext.mkdir(parents=True, exist_ok=True)
+        ext.mkdir(mode=0o700 if os.name == "posix" else 0o777, parents=True, exist_ok=True)
         return ext / "trust_anchor.json", ext / ".signing_key"
     anchor = resolve_under_workspace(workspace, _TRUST_REL)
     return anchor, anchor.parent / ".signing_key"
@@ -197,7 +229,15 @@ def ensure_approval_trust(workspace: Path) -> dict[str, Any]:
     """Operator-controlled trust anchor; created once via issuance path (O_EXCL)."""
     if trust_established(workspace):
         return {"ok": True, "established": True}
-    key = _signing_key(workspace)
+    try:
+        path, key_path = _trust_paths(workspace)
+        if path.exists() or path.is_symlink() or key_path.is_symlink():
+            raise ValueError("trust anchor invalid")
+        key = _signing_key(workspace)
+        if len(key) != 32 or key_path.stat().st_nlink != 1:
+            raise ValueError("invalid operator signing key")
+    except (OSError, ValueError) as exc:
+        return {"ok": False, "error_type": "approval_untrusted", "error": str(exc)}
     isolation = "external" if _external_trust_dir(workspace) is not None else "workspace_bootstrap"
     body = {
         "schema_version": 1,
@@ -368,6 +408,9 @@ def revoke_approval(workspace: Path, approval_id: str) -> dict[str, Any]:
         if data.get("revoked_at"):
             return {"ok": True, "approval_id": approval_id, "already_revoked": True}
         data = dict(data)
+        ext = _external_trust_dir(workspace)
+        if ext is not None:
+            (ext / f"{approval_id}.spent").touch(exist_ok=True)
         data["revoked_at"] = _utc_now()
         data["signature"] = _sign(data, key)
         replace_owned_pointer_file(
@@ -398,6 +441,7 @@ def require_approval(
     target_hash: str | None = None,
     content_hash: str | None = None,
     consume: bool = True,
+    force_token: bool = False,
 ) -> dict[str, Any]:
     if op not in APPROVAL_OPS:
         return {"ok": False, "error_type": "invalid", "error": f"unknown op {op!r}"}
@@ -405,14 +449,20 @@ def require_approval(
     mode = get_approval_mode(workspace)
     level = OP_LEVEL[op]
     grant = _GRANT.get()
-    if isinstance(grant, ApprovalGrant) and grant.allows(op, norm_target):
+    if (
+        not force_token
+        and isinstance(grant, ApprovalGrant)
+        and grant.allows(op, norm_target)
+        and (not grant.only_when_mode_off or mode == "off")
+    ):
         return {"ok": True, "skipped": "test_grant"}
-    if mode == "off":
+    force_token = force_token or op in _HIGH_RISK
+    if not force_token and mode == "off":
         return {"ok": True, "warning": "approval_mode=off"}
-    if not _level_requires(mode, level):
+    if not force_token and not _level_requires(mode, level):
         return {"ok": True, "auto": True, "level": level}
 
-    if not trust_established(workspace):
+    if not trust_established(workspace) or (op in _HIGH_RISK and not operator_trust_isolated(workspace)):
         return {
             "ok": False,
             "error_type": "approval_untrusted",
@@ -436,14 +486,19 @@ def require_approval(
         now = datetime.now(timezone.utc)
         saw_consumed_match = False
         saw_other_target = False
+        expired = False
+        mismatch = None
+        busy = False
+        external = _external_trust_dir(workspace)
         for path in sorted(root.glob("apr_*.json")):
             try:
                 data = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
+            except (OSError, ValueError):
                 continue
-            if not isinstance(data, dict):
+            if not isinstance(data, dict) or data.get("op") != op or not _verify_signature(data, key):
                 continue
-            if data.get("op") != op:
+            approval_id = data.get("approval_id")
+            if approval_id != path.stem or data.get("owner") != _APPROVAL_OWNER:
                 continue
             if data.get("target") != norm_target:
                 if not data.get("consumed_at") and not data.get("revoked_at"):
@@ -451,68 +506,45 @@ def require_approval(
                 continue
             if data.get("revoked_at"):
                 continue
-            if data.get("consumed_at"):
+            if data.get("consumed_at") or (external and (external / f"{approval_id}.spent").exists()):
                 saw_consumed_match = True
                 continue
-            if not _verify_signature(data, key):
-                continue
-            exp_raw = data.get("expires_at")
-            if isinstance(exp_raw, str):
-                exp = datetime.fromisoformat(exp_raw.replace("Z", "+00:00"))
-                if now > exp:
-                    return {
-                        "ok": False,
-                        "error_type": "approval_expired",
-                        "error": "approval expired",
-                        "op": op,
-                        "target": norm_target,
-                    }
-            if target_hash is not None and data.get("target_hash") != target_hash:
-                return {
-                    "ok": False,
-                    "error_type": "approval_hash_mismatch",
-                    "error": "target_hash mismatch",
-                    "op": op,
-                    "target": norm_target,
-                }
-            token_content = data.get("content_hash")
-            if op in OPS_REQUIRE_CONTENT_HASH:
-                if content_hash is None or token_content is None:
+            try:
+                exp = datetime.fromisoformat(data["expires_at"].replace("Z", "+00:00"))
+                if exp <= now:
+                    expired = True
                     continue
-                if token_content != content_hash:
-                    return {
-                        "ok": False,
-                        "error_type": "approval_hash_mismatch",
-                        "error": "content_hash mismatch",
-                        "op": op,
-                        "target": norm_target,
-                    }
-            elif content_hash is not None:
-                if token_content is not None and token_content != content_hash:
-                    return {
-                        "ok": False,
-                        "error_type": "approval_hash_mismatch",
-                        "error": "content_hash mismatch",
-                        "op": op,
-                        "target": norm_target,
-                    }
-            approval_id = str(data.get("approval_id") or "")
+            except (KeyError, AttributeError, TypeError, ValueError):
+                continue
+            if target_hash != data.get("target_hash"):
+                mismatch = "target_hash mismatch"
+                continue
+            token_content = data.get("content_hash")
+            if op in OPS_REQUIRE_CONTENT_HASH and (not content_hash or not token_content):
+                continue
+            if token_content is not None and token_content != content_hash:
+                mismatch = "content_hash mismatch"
+                continue
             if consume and approval_id:
                 state_lock = _approval_state_lock(root, approval_id)
                 try:
                     state_lock.acquire()
-                except Exception as exc:
-                    return {
-                        "ok": False,
-                        "error_type": "approval_busy",
-                        "error": str(exc),
-                    }
+                except (OSError, ValueError):
+                    busy = True
+                    continue
                 try:
                     fresh = json.loads(path.read_text(encoding="utf-8"))
                     if fresh.get("consumed_at") or fresh.get("revoked_at"):
-                        return {"ok": False, "error_type": "approval_consumed", "op": op, "target": norm_target}
-                    if not _verify_signature(fresh, key):
+                        saw_consumed_match = True
                         continue
+                    if fresh != data:
+                        continue
+                    if external is not None:
+                        try:
+                            (external / f"{approval_id}.spent").touch(exist_ok=False)
+                        except FileExistsError:
+                            saw_consumed_match = True
+                            continue
                     data = dict(fresh)
                     data["consumed_at"] = _utc_now()
                     data["signature"] = _sign(data, key)
@@ -534,6 +566,12 @@ def require_approval(
                 finally:
                     state_lock.release()
             return {"ok": True, "approval_id": data.get("approval_id")}
+        if busy:
+            return {"ok": False, "error_type": "approval_busy", "op": op, "target": norm_target}
+        if mismatch:
+            return {"ok": False, "error_type": "approval_hash_mismatch", "error": mismatch, "op": op, "target": norm_target}
+        if expired:
+            return {"ok": False, "error_type": "approval_expired", "op": op, "target": norm_target}
         if saw_consumed_match:
             return {
                 "ok": False,

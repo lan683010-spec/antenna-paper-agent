@@ -27,7 +27,8 @@ def pack_read_readonly_response(report: dict[str, Any]) -> dict[str, Any]:
         }
     return {
         "protocol_version": PROTOCOL_VERSION,
-        "ok": bool(report.get("ok")),
+        "operation": "read_readonly",
+        "ok": report.get("ok") is True,
         "hfss_solved": False,
         "solve_authorized": False,
         "hfss_opened": bool(report.get("hfss_opened")),
@@ -92,10 +93,25 @@ def validate_worker_payload(
             },
         }
 
+    required = READ_REQUIRED_KEYS if operation == "read_readonly" else ("protocol_version", "ok")
+    missing = [key for key in required if key not in parsed]
+    if "ok" in parsed and not isinstance(parsed["ok"], bool):
+        errors.append("ok must be bool")
+    if "protocol_version" in parsed and (
+        type(parsed["protocol_version"]) is not int or parsed["protocol_version"] != PROTOCOL_VERSION
+    ):
+        errors.append("unsupported protocol_version")
+    if "operation" in parsed and parsed["operation"] != operation:
+        errors.append("worker response operation mismatch")
+    if missing or errors:
+        return {
+            "contract_ok": False, "business_ok": False, "bridge_status": "failed",
+            "errors": errors, "missing_fields": missing,
+            "aedt_release": {"status": "unknown", "worker_exit_code": exit_code},
+        }
+
     if operation == "ping":
-        if "ok" not in parsed:
-            missing.append("ok")
-        business_ok = bool(parsed.get("ok")) and not missing
+        business_ok = parsed["ok"] and exit_code == 0
         return {
             "contract_ok": not missing,
             "business_ok": business_ok,
@@ -106,16 +122,11 @@ def validate_worker_payload(
         }
 
     if operation in {"validate_solve_ready", "query_solve_status", "cancel_solve_owned"}:
-        if "ok" not in parsed:
-            missing.append("ok")
         if parsed.get("hfss_solved") is True and operation != "query_solve_status":
             errors.append(f"{operation} must not claim hfss_solved=true")
         if parsed.get("analyze_called") is True:
             errors.append(f"{operation} must not claim analyze_called=true")
-        # query may report hfss_solved from an owned succeeded job.
-        if operation == "query_solve_status" and parsed.get("analyze_called") is True:
-            errors.append("query_solve_status must not claim analyze_called=true")
-        business_ok = bool(parsed.get("ok")) and not missing and not errors and exit_code == 0
+        business_ok = parsed["ok"] is True and not missing and not errors and exit_code == 0
         return {
             "contract_ok": not missing and not errors,
             "business_ok": business_ok,
@@ -128,10 +139,8 @@ def validate_worker_payload(
         }
 
     if operation in {"submit_analyze", "export_sparams"}:
-        if "ok" not in parsed:
-            missing.append("ok")
         business_ok = (
-            bool(parsed.get("ok"))
+            parsed["ok"] is True
             and not missing
             and exit_code == 0
             and (
@@ -221,12 +230,26 @@ def validate_worker_payload(
             "aedt_release": release,
         }
 
+    if operation == "export_farfield":
+        if parsed.get("hfss_solved") is True:
+            errors.append("export_farfield must not claim hfss_solved=true")
+        contract_ok = not missing and not errors
+        business_ok = contract_ok and parsed.get("ok") is True and exit_code == 0
+        return {
+            "contract_ok": contract_ok,
+            "business_ok": business_ok,
+            "bridge_status": "ok" if business_ok else "failed",
+            "errors": errors,
+            "missing_fields": missing,
+            "aedt_release": parsed.get("release")
+            if isinstance(parsed.get("release"), dict)
+            else {"status": "not_applicable", "worker_exit_code": exit_code},
+        }
+
     if operation == "create_setup_and_sweep":
-        if "ok" not in parsed:
-            missing.append("ok")
         if parsed.get("hfss_solved") is True:
             errors.append("create_setup_and_sweep must not claim hfss_solved=true")
-        business_ok = bool(parsed.get("ok")) and not missing and not errors and exit_code == 0
+        business_ok = parsed["ok"] is True and not missing and not errors and exit_code == 0
         if parsed.get("ok") is False and not missing:
             return {
                 "contract_ok": True,
@@ -259,16 +282,7 @@ def validate_worker_payload(
             "aedt_release": {"status": "unknown", "worker_exit_code": exit_code},
         }
 
-    for key in READ_REQUIRED_KEYS:
-        if key not in parsed:
-            missing.append(key)
-
-    version = parsed.get("protocol_version")
-    if version is not None and version != PROTOCOL_VERSION:
-        errors.append(f"unsupported protocol_version: {version!r}")
-
-    if "ok" in parsed and not isinstance(parsed.get("ok"), bool):
-        errors.append("ok must be bool")
+    version = parsed["protocol_version"]
     if "hfss_solved" in parsed and parsed.get("hfss_solved") is not False:
         errors.append("hfss_solved must be false for readonly bridge")
     if "source_unchanged" in parsed and parsed.get("source_unchanged") is not None:

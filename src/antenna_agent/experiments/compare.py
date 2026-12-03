@@ -17,7 +17,7 @@ def build_target_spec(
     port: str | None = None,
     port_i: str | None = None,
     port_j: str | None = None,
-    reference_impedance_ohm: float = 50.0,
+    reference_impedance_ohm: float | None = 50.0,
     threshold_db: float | None = None,
     target_value_db: float | None = None,
     tolerance_db: float | None = None,

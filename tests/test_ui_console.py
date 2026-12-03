@@ -49,7 +49,7 @@ def test_ui_index_and_hfss_window_mode_toggle(tmp_path: Path):
     assert state2["settings"]["hfss_window_mode"] == "headless"
 
 
-def test_ui_llm_settings_secret_is_saved_until_manual_clear(tmp_path: Path):
+def test_ui_llm_settings_secret_stays_in_session_until_clear(tmp_path: Path):
     app = http_api.create_app(tmp_path)
     client = TestClient(app)
     fake_secret = "sk-test-never-leak-1234567890"
@@ -80,10 +80,10 @@ def test_ui_llm_settings_secret_is_saved_until_manual_clear(tmp_path: Path):
     assert fake_secret not in resp.text
     body = resp.json()
     assert body["settings"]["api_key_configured"] is True
-    assert body["settings"]["api_key_source"] == "saved"
+    assert body["settings"]["api_key_source"] == "memory"
 
     store_path = Path(os.environ["ANTENNA_AGENT_KEY_STORE"])
-    assert fake_secret in store_path.read_text(encoding="utf-8")
+    assert fake_secret not in store_path.read_text(encoding="utf-8")
     blank = client.post("/v1/ui/settings", json={"api_key": "   "})
     assert blank.status_code == 200
     assert app.state.ui_store.get_runtime_api_key() == fake_secret
@@ -99,14 +99,14 @@ def test_ui_llm_settings_secret_is_saved_until_manual_clear(tmp_path: Path):
     assert http_api.create_app(reloaded).state.ui_store.get_runtime_api_key() in {None, ""}
 
 
-def test_saved_api_keys_stay_outside_workspace_until_manual_delete(tmp_path: Path):
+def test_session_keys_are_absent_from_disk_and_fresh_sessions(tmp_path: Path):
     ws = tmp_path / "ws"
     ws.mkdir()
     app = http_api.create_app(ws)
     client = TestClient(app)
     page = client.get("/")
     assert page.status_code == 200
-    assert "本机已保存" in page.text
+    assert "当前会话" in page.text
     assert "绝不落盘" not in page.text
 
     zhipu = "sk-test-zhipu-persist-0001"
@@ -136,14 +136,14 @@ def test_saved_api_keys_stay_outside_workspace_until_manual_delete(tmp_path: Pat
 
     store_path = Path(os.environ["ANTENNA_AGENT_KEY_STORE"])
     stored = store_path.read_text(encoding="utf-8")
-    assert zhipu in stored and deepseek in stored
+    assert zhipu not in stored and deepseek not in stored
     for path in ws.rglob("*"):
         if path.is_file():
             assert zhipu.encode() not in path.read_bytes()
             assert deepseek.encode() not in path.read_bytes()
 
     restarted = http_api.create_app(ws)
-    assert restarted.state.ui_store.get_runtime_api_key() == deepseek
+    assert restarted.state.ui_store.get_runtime_api_key() is None
     assert restarted.state.ui_store.public_dict()["llm_model"] == "deepseek-chat"
     switched = TestClient(restarted).post(
         "/v1/ui/settings",
@@ -155,13 +155,13 @@ def test_saved_api_keys_stay_outside_workspace_until_manual_delete(tmp_path: Pat
     assert profile["llm_provider"] == "openai_compatible"
     assert profile["llm_base_url"] == "https://open.bigmodel.cn/api/paas/v4"
     assert profile["llm_model"] == "glm-4-flash"
-    assert restarted.state.ui_store.get_runtime_api_key() == zhipu
+    assert restarted.state.ui_store.get_runtime_api_key() is None
 
     cleared = TestClient(restarted).post("/v1/ui/settings", json={"clear_memory_api_key": True})
     assert cleared.status_code == 200
     remaining = store_path.read_text(encoding="utf-8")
     assert zhipu not in remaining
-    assert deepseek in remaining
+    assert deepseek not in remaining
     assert restarted.state.ui_store.get_runtime_api_key() is None
 
 
@@ -182,7 +182,7 @@ def test_shared_key_file_merges_stale_instances_and_does_not_restore_deleted_key
     second.update(llm_model="deepseek-reasoner")
     assert zhipu.encode() not in path.read_bytes()
     restarted = http_api.create_app(tmp_path).state.ui_store
-    assert restarted.get_runtime_api_key() == deepseek
+    assert restarted.get_runtime_api_key() is None
     assert restarted.hfss_non_graphical is True
     assert restarted.public_dict()["llm_model"] == "deepseek-reasoner"
 
@@ -307,12 +307,12 @@ def test_saved_profiles_restore_detected_models_and_keep_runtime_configs_separat
     assert env_path.exists() is False
 
     restarted = http_api.create_app(tmp_path, secret_store_path=path).state.ui_store
-    assert restarted.get_runtime_api_key() == deepseek
+    assert restarted.get_runtime_api_key() is None
     assert restarted.hfss_non_graphical is True
     with pytest.raises(ValueError, match="单独清除"):
         restarted.update(llm_api_key_env="ZHIPU_API_KEY", clear_memory_api_key=True)
     zhipu_settings = restarted.update(llm_api_key_env="ZHIPU_API_KEY")
-    assert restarted.get_runtime_api_key() == zhipu
+    assert restarted.get_runtime_api_key() is None
     assert zhipu_settings["llm_provider_label"] == "智谱测试"
     assert zhipu_settings["llm_available_models"] == ["glm-4-air", "glm-4-flash"]
     assert restarted.update(llm_base_url="https://example.org/v1")[
@@ -342,20 +342,22 @@ def test_previous_store_format_and_cross_instance_runtime_routing(tmp_path: Path
     }), encoding="utf-8")
     first = http_api.create_app(tmp_path).state.ui_store
     second = http_api.create_app(tmp_path).state.ui_store
-    assert first.get_runtime_api_key() == old_key
+    assert first.get_runtime_api_key() is None
+    assert old_key not in path.read_text() and other_key not in path.read_text()
     assert first.public_dict()["llm_available_models"] == ["custom-chat", "custom-chat-lite"]
 
     next_key = "sk-review-legacy-replacement"
     second.update(llm_base_url="https://api.example.net/v1", llm_model="custom-next", api_key=next_key)
     rel, key, model = first.prepare_llm_run(tmp_path)
     config = json.loads((tmp_path / rel).read_text(encoding="utf-8"))
-    assert key == next_key
+    assert key is None
+    assert second.get_runtime_api_key() == next_key
     assert model == config["model"] == "custom-next"
     assert config["base_url"] == "https://api.example.net/v1"
     assert first.public_dict()["llm_base_url"] == config["base_url"]
     other_settings = first.update(llm_api_key_env="OPENAI_API_KEY")
     assert other_settings["llm_base_url"] == "https://api.openai.com/v1"
-    assert first.get_runtime_api_key() == other_key
+    assert first.get_runtime_api_key() is None
 
 
 def test_key_path_defaults_and_workspace_override_guard(tmp_path: Path, monkeypatch):
@@ -669,11 +671,11 @@ def test_ui_detect_api_key_and_cost_tracking(tmp_path: Path):
     assert fake_zhipu not in resp.text
     body = resp.json()
     assert body["settings"]["llm_model"] == "glm-4-flash"
-    assert body["settings"]["api_key_source"] == "saved"
+    assert body["settings"]["api_key_source"] == "memory"
 
-    # Saved key survives a new process store and is removed only by an explicit clear.
+    assert app.state.ui_store.get_runtime_api_key() == fake_zhipu
     restarted = http_api.create_app(tmp_path)
-    assert restarted.state.ui_store.get_runtime_api_key() == fake_zhipu
+    assert restarted.state.ui_store.get_runtime_api_key() is None
     assert fake_zhipu not in client.get("/v1/ui/state").text
 
     # Reset usage endpoint

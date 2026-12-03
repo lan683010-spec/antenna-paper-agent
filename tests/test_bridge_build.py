@@ -12,6 +12,7 @@ import pytest
 
 from antenna_agent.hfss.bridge import ALLOWED_OPS, PLANNED_EXTENSION_OPS, run_bridge
 from antenna_agent.hfss.bridge_build import BridgeBuildBackend
+from antenna_agent.modeling import families
 from antenna_agent.modeling.builder import ScriptedBuildBackend
 from antenna_agent.modeling.families import (
     BUILDER_OPERATIONS,
@@ -200,7 +201,8 @@ def test_heavy_timeout_not_clipped_to_120_seconds():
     assert soon <= 3.5
 
 
-def test_family_registry_and_extension_slots_do_not_change_digest():
+def test_family_registry_and_extension_slots_do_not_change_digest(monkeypatch):
+    monkeypatch.setattr(families, "_REGISTRY", families._REGISTRY.copy())
     assert get_family("center_fed_straight_dipole") is not None
     assert family_supported("microstrip_probe_fed_patch") is True
     assert family_supported("not_a_family") is False
@@ -391,6 +393,10 @@ def test_review_bridge_does_not_turn_creation_into_reopen_evidence(tmp_path, mon
     monkeypatch.setattr(live_build, "LiveBuildBackend", DummyLive)
     plan = _plan()
     rel = "bridge.aedt"
+    from antenna_agent.security.approval import issue_approval
+
+    assert issue_approval("build_live_project", workspace=tmp_path, target=rel,
+                          content_hash=plan["plan_hash"], reason="offline SDK double")["ok"]
     backend = BridgeBuildBackend(
         bridge_python=sys.executable, workspace=tmp_path, project_rel=rel, plan=plan,
         backend_mode="live", aedt_version="stub", expected_executable="stub", bridge_runner=runner,

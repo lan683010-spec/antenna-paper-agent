@@ -1,7 +1,8 @@
-"""Declared structure families and builder-supported operations."""
+"""Modeling families for declarative recipes and frozen synthetic baselines."""
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -10,7 +11,21 @@ FAMILY_MICROSTRIP_PROBE_PATCH = "microstrip_probe_fed_patch"
 FAMILY_ME_DIPOLE_UNIT = "me_dipole_unit_approx"
 FAMILY_STACKED_PATCH_UNIT = "stacked_patch_unit_approx"
 FAMILY_OPEN_WAVEGUIDE_UNIT = "open_waveguide_unit_approx"
-FAMILY_DUAL_POL_ME_DIPOLE_SI = "dual_polarized_me_dipole_si"
+FAMILY_UNIVERSAL_RECIPE = "universal_antenna_recipe"
+
+# Keep retired IDs reserved so they cannot reintroduce per-paper builders.
+_RETIRED_PAPER_FAMILY_IDS = frozenset({
+    "dual_polarized_me_dipole_si",
+    "vca_rl_time_domain",
+    "u_slot_stacked_patch_array",
+    "dual_pol_tgv_aip",
+    "me_dipole_decoupled_linear_array",
+    "me_dipole_stepped_ltcc",
+    "me_dipole_hdi_sicl_aip",
+    "coplanar_me_amc_hdi",
+    "oewg_wband_active_array",
+    "stacked_glass_eiml_aip",
+})
 
 # Operations the ModelingPlan schema may declare vs what builders actually run.
 SCHEMA_OPERATIONS = frozenset(
@@ -51,11 +66,25 @@ ADVANCED_BUILDER_OPERATIONS = frozenset(
         "unite",
         "assign_perfect_e",
         "assign_wave_port",
+        "set_design_variable",
+        "create_equationbased_curve",
+        "create_polyline",
+        "cover_lines",
+        "thicken_sheet",
+        "assign_lumped_rlc_to_sheet",
     }
 )
 
-ALL_BUILDER_OPERATIONS = BUILDER_OPERATIONS | ADVANCED_BUILDER_OPERATIONS
-ALL_SCHEMA_OPERATIONS = SCHEMA_OPERATIONS | ADVANCED_BUILDER_OPERATIONS
+UNIVERSAL_CAD_OPERATIONS = frozenset({
+    "create_cone", "create_sphere", "create_torus", "create_helix", "create_spiral",
+    "create_equationbased_surface", "connect", "sweep_around_axis", "sweep_along_path",
+    "intersect", "move", "rotate", "mirror", "duplicate_along_line", "duplicate_around_axis",
+    "assign_floquet_port", "assign_lattice_pair", "assign_finite_conductivity",
+    "assign_pml_boundary",
+})
+
+ALL_BUILDER_OPERATIONS = BUILDER_OPERATIONS | ADVANCED_BUILDER_OPERATIONS | UNIVERSAL_CAD_OPERATIONS
+ALL_SCHEMA_OPERATIONS = SCHEMA_OPERATIONS | ADVANCED_BUILDER_OPERATIONS | UNIVERSAL_CAD_OPERATIONS
 
 
 @dataclass(frozen=True)
@@ -75,6 +104,9 @@ _REGISTRY: dict[str, AntennaFamilySpec] = {}
 def register_family(spec: AntennaFamilySpec) -> AntennaFamilySpec:
     if not isinstance(spec.family_id, str) or not spec.family_id or spec.family_id.strip() != spec.family_id:
         raise ValueError("family_id must be a non-empty string without surrounding whitespace")
+    family_id = spec.family_id.lower()
+    if re.match(r"p[0-9]|paper_", family_id) or family_id in _RETIRED_PAPER_FAMILY_IDS:
+        raise ValueError("Per-paper modeling families are prohibited. Use antenna_recipe_v1 instead.")
     previous = _REGISTRY.get(spec.family_id)
     if previous is not None and previous != spec:
         raise ValueError(f"family already registered with a different definition: {spec.family_id}")
@@ -116,6 +148,16 @@ def describe_families() -> dict[str, Any]:
 def family_supported(family_id: str) -> bool:
     spec = get_family(family_id)
     return spec is not None and spec.status in {"supported_builder", "partial_builder"}
+
+
+register_family(AntennaFamilySpec(
+    family_id=FAMILY_UNIVERSAL_RECIPE,
+    title="Universal declarative HFSS antenna recipe",
+    status="supported_builder",
+    note="Recipe-defined CAD, excitations and boundaries with offline preflight.",
+    required_entities=(),
+    required_ports=0,
+))
 
 
 register_family(
@@ -203,19 +245,5 @@ register_family(
         required_entities=("back_short", "wall_left", "wall_right", "wall_bottom", "wall_top", "aperture", "port_sheet", "air_box"),
         required_ports=1,
         omitted=("hollow_cavity_boolean", "full_array", "active_scanning_network"),
-    )
-)
-register_family(
-    AntennaFamilySpec(
-        family_id=FAMILY_DUAL_POL_ME_DIPOLE_SI,
-        title="Dual-polarized substrate-integrated ME dipole (multi-layer real physics)",
-        status="supported_builder",
-        note=(
-            "Paper-driven multi-layer PCB ME dipole with custom RF substrates, "
-            "shorting vias, grounded strips with blind vias, air grooves, and orthogonal L-probes."
-        ),
-        required_entities=("ground", "air_box"),
-        required_ports=2,
-        omitted=("full_8x8_finite_array",),
     )
 )

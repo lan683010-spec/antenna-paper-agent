@@ -93,7 +93,11 @@ def reflection_db(
         if freq_tolerance is None:
             raise
         return {"ok": False, "errors": [str(exc)]}
-    s = complex_matrix_at(data, fi)[i][i]
+    s = complex(*map(float, data["s_ri"][fi][i][i]))
+    return {**reflection_sample(data, i, fi, s), **match}
+
+
+def reflection_sample(data: dict, i: int, fi: int, s: complex) -> dict:
     mag = abs(s)
     return {
         "ok": True,
@@ -104,7 +108,6 @@ def reflection_db(
         "sii_ri": [s.real, s.imag],
         "value_db": _db(mag),
         "note": "Pure math from dataset; not a paper-pass claim.",
-        **match,
     }
 
 
@@ -132,7 +135,11 @@ def coupling_db(
         if freq_tolerance is None:
             raise
         return {"ok": False, "errors": [str(exc)]}
-    s = complex_matrix_at(data, fi)[i][j]
+    s = complex(*map(float, data["s_ri"][fi][i][j]))
+    return {**coupling_sample(data, i, j, fi, s), **match}
+
+
+def coupling_sample(data: dict, i: int, j: int, fi: int, s: complex) -> dict:
     return {
         "ok": True,
         "metric": "coupling_db",
@@ -143,7 +150,6 @@ def coupling_db(
         "sij_ri": [s.real, s.imag],
         "value_db": _db(abs(s)),
         "note": "Sij magnitude in dB; matrix order follows port_order.",
-        **match,
     }
 
 
@@ -162,11 +168,13 @@ def bandwidth_intervals_db(
     if not check["ok"]:
         return {"ok": False, "errors": check["errors"]}
     i = _port_index(data, port)
+    samples = [complex(*map(float, mat[i][i])) for mat in data["s_ri"]]
+    values = [_db(abs(s)) for s in samples]
+    return bandwidth_from_curve(data, i, threshold_db, values)
+
+
+def bandwidth_from_curve(data: dict, i: int, threshold_db: float, values: list[float]) -> dict:
     freqs = [float(f) for f in data["frequencies"]]
-    values = []
-    for fi in range(len(freqs)):
-        s = complex_matrix_at(data, fi)[i][i]
-        values.append(_db(abs(s)))
     intervals: list[dict[str, Any]] = []
     start: int | None = None
     for idx, v in enumerate(values):
@@ -226,7 +234,7 @@ def active_reflection_db(
     check = validate_sparam_dataset(data)
     if not check["ok"]:
         return {"ok": False, "errors": check["errors"]}
-    n = int(data["n_ports"])
+    n = len(data["port_order"])
     if len(excitations) != n:
         return {
             "ok": False,
@@ -282,6 +290,10 @@ def vswr_at_frequency(
         freq_index=freq_index,
         freq_tolerance=freq_tolerance,
     )
+    return vswr_from_reflection(reflected)
+
+
+def vswr_from_reflection(reflected: dict) -> dict:
     if not reflected.get("ok"):
         return reflected
     mag = abs(complex(reflected["sii_ri"][0], reflected["sii_ri"][1]))
@@ -325,16 +337,16 @@ def resonance_summary(
     if not check["ok"]:
         return {"ok": False, "errors": check["errors"]}
     i = _port_index(data, port)
+    samples = [complex(*map(float, mat[i][i])) for mat in data["s_ri"]]
+    return resonance_from_curve(data, i, samples, target_frequency)
+
+
+def resonance_from_curve(
+    data: dict, i: int, samples: list[complex], target_frequency: float | None = None
+) -> dict:
     freqs = [float(f) for f in data["frequencies"]]
-    if not freqs:
-        return {"ok": False, "errors": ["no frequency samples"]}
-    best_i = 0
-    best_mag = abs(complex_matrix_at(data, 0)[i][i])
-    for fi in range(1, len(freqs)):
-        mag = abs(complex_matrix_at(data, fi)[i][i])
-        if mag < best_mag:
-            best_mag = mag
-            best_i = fi
+    best_i = min(range(len(samples)), key=lambda index: abs(samples[index]))
+    best_mag = abs(samples[best_i])
     out: dict[str, Any] = {
         "ok": True,
         "metric": "resonance",

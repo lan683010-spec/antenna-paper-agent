@@ -552,6 +552,7 @@ def ingest_source(
     knowledge_embedder: Any | None = None,
     ingest_options: dict[str, Any] | None = None,
     source_version: str | None = None,
+    approval_hook: Callable[..., dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Build immutable revision off-lock; commit under registry lock with CAS.
 
@@ -602,6 +603,7 @@ def ingest_source(
                 expected_revision=rev_id,
                 event="activated_existing_revision",
                 allow_from_disabled=False,
+                approval_hook=approval_hook,
             )
             if not act.get("ok"):
                 return {
@@ -768,7 +770,10 @@ def ingest_source(
             "authority": "registry",
         }
         # Authoritative commit (+ optional activate) in one save.
-        save_registry(workspace, reg)
+        if approval_hook is None:
+            save_registry(workspace, reg)
+        else:
+            save_registry(workspace, reg, approval_hook=approval_hook)
 
     if after_registry_before_pointer:
         after_registry_before_pointer()
@@ -817,6 +822,7 @@ def ingest_source(
                 expected_revision=rev_id,
                 event="activated_after_ingest",
                 allow_from_disabled=False,
+                approval_hook=approval_hook,
             )
             if not act.get("ok"):
                 return {

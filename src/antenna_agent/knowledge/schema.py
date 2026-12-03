@@ -13,6 +13,8 @@ KNOWLEDGE_ROLES = frozenset(
         "api_reference",
         "modeling_example",
         "validated_experience",
+        "material_datasheet",
+        "literature_advance",
     }
 )
 
@@ -36,6 +38,8 @@ EVIDENCE_KINDS = frozenset(
         "software_instruction",
         "example_hint",
         "local_verified",
+        "frontier_reference",
+        "web_search_external",
     }
 )
 
@@ -47,7 +51,33 @@ ROLE_TO_EVIDENCE = {
     "api_reference": "software_instruction",
     "modeling_example": "example_hint",
     "validated_experience": "local_verified",
+    "material_datasheet": "theory_estimate",
+    "literature_advance": "frontier_reference",
 }
+
+# Roles whose retrieval identity is bound to a solver/PyAEDT version. Version
+# filters (aedt_version / pyaedt_version) apply only to these; software-
+# independent roles (theory, material_datasheet, literature_advance,
+# target_paper, supplement) must never be rejected by a version filter.
+SOFTWARE_BOUND_ROLES = frozenset(
+    {
+        "solver_manual",
+        "api_reference",
+        "modeling_example",
+        "validated_experience",
+    }
+)
+
+# Optional compliance/domain metadata carried on sources and manifests.
+# Display/catalog metadata only — never part of retrieval semantic identity.
+SOURCE_METADATA_FIELDS = (
+    "license",
+    "license_verified",
+    "doi",
+    "year",
+    "topics",
+    "source_url",
+)
 
 ALLOWED_TRANSITIONS: dict[str, frozenset[str]] = {
     "pending": frozenset({"registered", "archived"}),
@@ -106,6 +136,12 @@ def empty_source(
     status: str = "registered",
     notes: str | None = None,
     pending_reason: str | None = None,
+    license: str | None = None,
+    license_verified: bool | None = None,
+    doi: str | None = None,
+    year: int | None = None,
+    topics: list[str] | None = None,
+    source_url: str | None = None,
 ) -> dict[str, Any]:
     source_id = normalize_source_id(source_id)
     role = validate_role(knowledge_role)
@@ -137,6 +173,12 @@ def empty_source(
         "history": [],
         "notes": notes,
         "pending_reason": pending_reason,
+        "license": license,
+        "license_verified": license_verified,
+        "doi": doi,
+        "year": year,
+        "topics": list(topics) if topics else None,
+        "source_url": source_url,
         "formula_verified": False,
         "runtime_verified": False,
         "source_verified": False,

@@ -112,7 +112,8 @@ def test_dual_publish_preflight_blocks_without_both_approvals(make_workspace):
     assert "preflight" in (failed.get("errors") or [""])[0]
 
 
-def test_forged_trust_anchor_rejected_in_balanced(make_workspace):
+def test_forged_trust_anchor_rejected_in_balanced(make_workspace, monkeypatch):
+    monkeypatch.delenv("ANTENNA_AGENT_APPROVAL_TRUST_ROOT")
     import json
 
     ws = make_workspace(name="trust_forge", seed_examples=False, approval_mode="balanced")

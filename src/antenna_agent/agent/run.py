@@ -31,7 +31,11 @@ from antenna_agent.agent.request_ledger import (
     reconcile_http_attempts,
 )
 from antenna_agent.agent.state import initial_agent_state
-from antenna_agent.agent.tools import ALLOWED_TOOL_NAMES, ToolContext
+from antenna_agent.agent.tools import (
+    ALLOWED_TOOL_NAMES,
+    ToolContext,
+    select_tool_schemas,
+)
 from antenna_agent.json_util import load_json_object
 from antenna_agent.llm.client import DeepSeekClient
 from antenna_agent.llm.config import load_deepseek_config
@@ -134,7 +138,9 @@ def _normalize_knowledge_grant(
         aedt_version=knowledge_aedt_version,
         pyaedt_version=knowledge_pyaedt_version,
     )
-    snap = knowledge_snapshot or policy_snapshot(policy, workspace)
+    snap = policy_snapshot(policy, workspace)
+    if knowledge_snapshot is not None and knowledge_snapshot != snap:
+        raise PathSafetyError("knowledge snapshot differs from current authorization")
     return {
         "policy": policy,
         "snapshot": snap,
@@ -157,6 +163,8 @@ def _tool_context_factory(
     embedder: Any | None,
     knowledge_grant: dict[str, Any] | None = None,
     knowledge_embedder: Any | None = None,
+    allow_web_search: bool = False,
+    web_search_transport: Any | None = None,
 ):
     grant = knowledge_grant or {}
 
@@ -179,6 +187,8 @@ def _tool_context_factory(
             knowledge_pyaedt_version=grant.get("pyaedt_version"),
             knowledge_snapshot=grant.get("snapshot"),
             knowledge_embedder=knowledge_embedder,
+            allow_web_search=bool(allow_web_search),
+            web_search_transport=web_search_transport,
         )
         if allow_vector and embedder is not None and collection_name:
             from antenna_agent.rag.index import vector_search
@@ -352,6 +362,9 @@ def _public_result(final: dict[str, Any], *, thread_id: str, interrupted: bool =
         "model_requests": final.get("model_requests"),
         "http_attempts": final.get("http_attempts"),
         "tool_calls": final.get("tool_calls"),
+        "search_calls": final.get("search_calls"),
+        "max_search_calls": final.get("max_search_calls"),
+        "tool_profile": final.get("tool_profile") or "full",
         "graph_steps": final.get("graph_steps"),
         "no_progress_count": final.get("no_progress_count"),
         "model_api_executed": bool(final.get("model_api_executed")),
@@ -410,6 +423,8 @@ def run_agent(
     max_tool_calls: int | None = None,
     max_graph_steps: int | None = None,
     max_no_progress: int | None = None,
+    max_search_calls: int | None = None,
+    tool_profile: str = "full",
     max_wall_seconds: float | None = None,
     max_context_chars: int | None = None,
     enable_interrupt_on_conflict: bool = True,
@@ -427,9 +442,12 @@ def run_agent(
     token_budget_enabled: bool | None = None,
     token_meter: Any | None = None,
     parameter_rows: list[dict[str, Any]] | None = None,
+    allow_web_search: bool = False,
+    web_search_transport: Any | None = None,
 ) -> tuple[dict[str, Any], int]:
     if mode not in {"mock", "live"}:
         return {"status": "failed", "errors": ["mode must be mock or live"]}, 2
+    select_tool_schemas(tool_profile)
     tid = thread_id or f"thr_{uuid.uuid4().hex[:12]}"
 
     # Existence check + write under the same thread lock (W02-R2).
@@ -504,7 +522,12 @@ def run_agent(
                 )
                 cfg_path = example if example.is_file() else None
             ds_cfg = load_deepseek_config(cfg_path)
-            client = DeepSeekClient(ds_cfg, transport=transport, api_key=api_key)
+            client = DeepSeekClient(
+                ds_cfg,
+                transport=transport,
+                api_key=api_key,
+                allow_web_search=bool(allow_web_search),
+            )
             model_public = ds_cfg.public_dict()
             token_budget_kwargs = {
                 "token_budget_enabled": bool(ds_cfg.token_budget_enabled),
@@ -550,6 +573,7 @@ def run_agent(
         )
         max_steps = coalesce_budget(max_graph_steps, 24, name="max_graph_steps")
         max_np = coalesce_budget(max_no_progress, 2, name="max_no_progress")
+        max_searches = coalesce_budget(max_search_calls, 6, name="max_search_calls")
         wall = None
         if max_wall_seconds is not None:
             wall = require_positive_finite_float(max_wall_seconds, name="max_wall_seconds")
@@ -598,6 +622,8 @@ def run_agent(
             embedder=embedder,
             knowledge_grant=knowledge_grant,
             knowledge_embedder=knowledge_embedder,
+            allow_web_search=allow_web_search,
+            web_search_transport=web_search_transport,
         )
 
         checkpointer, conn, _cp_path = open_sqlite_checkpointer(workspace, checkpoint_rel)
@@ -637,6 +663,8 @@ def run_agent(
                 max_tool_calls=max_tools,
                 max_graph_steps=max_steps,
                 max_no_progress=max_np,
+                max_search_calls=max_searches,
+                tool_profile=tool_profile,
                 max_context_chars=ctx_chars,
                 deadline_monotonic=deadline_mono,
                 deadline_unix=deadline_unix,
@@ -832,7 +860,7 @@ def resume_agent(
         checkpoint_rel = str(meta["checkpoint_rel"])
         stored_kp = dict(meta.get("knowledge_policy") or {})
         # Resume uses stored grant unless caller re-supplies the same trusted fields.
-        # Widening auth on resume is refused; narrowing / exact replay is allowed.
+        # Cached evidence can be reused only under the same effective grant.
         resume_allow = (
             bool(knowledge_allow_shared)
             if knowledge_allow_shared is not None
@@ -866,28 +894,16 @@ def resume_agent(
             knowledge_allowed_private_sources=resume_private,
             knowledge_aedt_version=resume_aedt,
             knowledge_pyaedt_version=resume_pyaedt,
-            knowledge_snapshot=stored_kp or None,
         )
-        from antenna_agent.knowledge.policy import snapshots_compatible
-
-        if stored_kp and not snapshots_compatible(
-            stored_kp, knowledge_grant.get("snapshot")
-        ):
-            # Stored grant vs effective current grant mismatch (e.g. caller tried to widen).
-            stored_libs = set(stored_kp.get("allowed_libraries") or [])
-            now_libs = set(knowledge_grant.get("allowed_libraries") or [])
-            if now_libs - stored_libs or (
-                knowledge_grant.get("allow_shared") and not stored_kp.get("allow_shared")
-            ):
-                return {
-                    "status": "failed",
-                    "thread_id": thread_id,
-                    "errors": [
-                        "refuse to widen knowledge authorization on resume; "
-                        "fork a new thread with explicit trusted grant"
-                    ],
-                    "stop_reason": "knowledge_auth_widen_refused",
-                }, 2
+        baseline = stored_kp or _normalize_knowledge_grant(
+            workspace=workspace, case_id=case_id,
+        )["snapshot"]
+        if knowledge_grant["snapshot"] != baseline:
+            return {
+                "status": "failed", "thread_id": thread_id,
+                "errors": ["knowledge authorization differs from the checkpoint; start a new thread"],
+                "stop_reason": "knowledge_auth_widen_refused",
+            }, 2
 
         # Do not create a missing checkpoint DB on resume/status paths.
         checkpointer, conn, _ = open_sqlite_checkpointer(

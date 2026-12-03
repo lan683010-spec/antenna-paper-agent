@@ -16,6 +16,12 @@ def _pair(ws: Path) -> tuple[Path, Path]:
     source = ws / "orig.aedt"
     copy = ws / "hfss_work" / "copy.aedt"
     source.write_bytes(b"AEDT-OFFLINE-BYTES")
+    from antenna_agent.hfss.copy_guard import copy_content_hash, sha256_file
+    from antenna_agent.security.approval import issue_approval
+
+    target = copy.relative_to(ws).as_posix()
+    assert issue_approval("create_work_copy", workspace=ws, target=target,
+                          content_hash=copy_content_hash(sha256_file(source), target), reason="fixture")["ok"]
     return source, copy
 
 

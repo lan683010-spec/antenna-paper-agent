@@ -10,10 +10,15 @@ from typing import Any, Protocol
 from antenna_agent.modeling.families import (
     ALL_BUILDER_OPERATIONS,
     BUILDER_OPERATIONS,
+    UNIVERSAL_CAD_OPERATIONS,
     family_supported,
 )
 from antenna_agent.modeling.identity import verify_plan_identity
 from antenna_agent.modeling.plan import validate_modeling_plan
+from antenna_agent.modeling.universal_geometry import (
+    BOUNDARY_TYPES, CREATE_TYPES, GEOMETRY_OPS, em_record, entity_bounds,
+    geometry_effect, operation_targets, origin_size, vector,
+)
 from antenna_agent.paths import PathSafetyError, require_workspace_relative, resolve_under_workspace
 from antenna_agent.report_io import replace_owned_pointer_file, write_new_bytes, write_new_json_file
 
@@ -75,11 +80,61 @@ def _material_close(got: Any, expected: Any) -> bool:
         return False
     return bool(_material_aliases(str(got)) & _material_aliases(str(expected)))
 
+
+def _expression_close(got: Any, expected: Any) -> bool:
+    if got is None or expected is None:
+        return False
+    if str(got).replace(" ", "") == str(expected).replace(" ", ""):
+        return True
+    return _num_close(got, expected)
+
+
+def _resistance_close(got: Any, expected: Any) -> bool:
+    try:
+        actual = float(str(got).strip().lower().replace("ohm", "").replace("ω", "").strip())
+        wanted = float(expected)
+    except (TypeError, ValueError):
+        return False
+    return _num_close(actual, wanted, tol=1e-4 * max(1.0, abs(wanted)))
+
+
+def _reactive_value_close(got: Any, expected: Any, unit: str) -> bool:
+    text = str(got).strip()
+    scale = 1.0
+    if text.endswith(unit):
+        text = text[:-len(unit)]
+        factors = {"f": 1e-15, "p": 1e-12, "n": 1e-9, "u": 1e-6, "µ": 1e-6, "μ": 1e-6, "m": 1e-3}
+        if text[-1:] in factors:
+            scale = factors[text[-1]]
+            text = text[:-1]
+    try:
+        actual, wanted = float(text) * scale, float(expected)
+    except (TypeError, ValueError):
+        return False
+    return _num_close(actual, wanted, tol=1e-4 * abs(wanted))
+
+
+def _points_origin_size(points: Any) -> tuple[dict[str, float] | None, dict[str, float] | None]:
+    if not isinstance(points, list) or not points:
+        return None, None
+    try:
+        coords = [[float(axis) for axis in point[:3]] for point in points]
+    except (TypeError, ValueError, IndexError):
+        return None, None
+    if any(len(point) != 3 for point in coords):
+        return None, None
+    origin = {axis: min(point[index] for point in coords) for index, axis in enumerate("xyz")}
+    size = {axis: max(point[index] for point in coords) - origin[axis] for index, axis in enumerate("xyz")}
+    return origin, size
+
+
 def _entity_origin_size(ent: dict[str, Any]) -> tuple[dict[str, float] | None, dict[str, float] | None]:
-    """Derive axis-aligned bounding-box origin/size for box, rectangle, cylinder, or circle."""
+    """Derive axis-aligned bounding boxes for solids, sheets, and curves."""
     if ent.get("expected_origin") is not None and ent.get("expected_size") is not None:
         return dict(ent["expected_origin"]), dict(ent["expected_size"])
     ent_type = str(ent.get("type") or "")
+    if ent_type in CREATE_TYPES.values():
+        return origin_size(entity_bounds(ent))
     if ent_type == "cylinder" and ent.get("origin") is not None and ent.get("radius") is not None and ent.get("height") is not None:
         o = ent["origin"]
         x, y, z = float(o.get("x", 0.0)), float(o.get("y", 0.0)), float(o.get("z", 0.0))
@@ -100,7 +155,50 @@ def _entity_origin_size(ent: dict[str, Any]) -> tuple[dict[str, float] | None, d
         if axis == "Y":
             return {"x": x - r, "y": y, "z": z - r}, {"x": 2 * r, "z": 2 * r}
         return {"x": x - r, "y": y - r, "z": z}, {"x": 2 * r, "y": 2 * r}
+    if ent_type == "polyline":
+        return _points_origin_size(ent.get("points"))
+    if ent_type == "equation_curve" and ent.get("sampled_points") is not None:
+        return _points_origin_size(ent.get("sampled_points"))
     return ent.get("origin"), ent.get("size")
+
+
+def _sheet_normal_axis(ent: dict[str, Any], explicit: Any = None) -> str:
+    if explicit is not None:
+        return str(explicit).strip().lower()
+    points = ent.get("points") or ent.get("sampled_points") or []
+    constant = []
+    for index, axis in enumerate("xyz"):
+        try:
+            if points and all(float(point[index]) == float(points[0][index]) for point in points):
+                constant.append(axis)
+        except (TypeError, ValueError, IndexError):
+            continue
+    return constant[0] if len(constant) == 1 else "z"
+
+
+def _thickened_origin_size(
+    ent: dict[str, Any],
+    origin: dict[str, Any] | None,
+    size: dict[str, Any] | None,
+    thickness: Any,
+    *,
+    both_sides: bool = False,
+    normal_axis: Any = None,
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    if origin is None or size is None:
+        return origin, size
+    try:
+        value = float(thickness)
+    except (TypeError, ValueError):
+        return dict(origin), dict(size)
+    axis = _sheet_normal_axis(ent, normal_axis)
+    new_origin, new_size = dict(origin), dict(size)
+    if both_sides:
+        new_origin[axis] = float(new_origin.get(axis, 0.0)) - value
+        new_size[axis] = float(new_size.get(axis, 0.0)) + 2.0 * value
+    else:
+        new_size[axis] = float(new_size.get(axis, 0.0)) + value
+    return new_origin, new_size
 
 
 def _union_origin_size(
@@ -123,6 +221,15 @@ def _union_origin_size(
     origin = {ax: mins[ax] for ax in ("x", "y", "z")}
     size = {ax: maxs[ax] - mins[ax] for ax in ("x", "y", "z") if ax in present_axes}
     return origin, size
+
+
+def _bounds_from_row(origin, size):
+    if origin is None or size is None:
+        return None
+    if isinstance(size, dict):
+        size = {axis: size.get(axis, 0.0) for axis in "xyz"}
+    lo, dims = vector(origin), vector(size)
+    return lo, tuple(a + b for a, b in zip(lo, dims))
 
 
 def _boolean_plan_effects(
@@ -155,6 +262,27 @@ def _boolean_plan_effects(
                     elif m in entities:
                         member_boxes.append(_entity_origin_size(entities[m]))
                 bbox_overrides[primary] = _union_origin_size(member_boxes)
+        elif kind == "thicken_sheet":
+            target = str(op.get("entity_id") or op.get("entity_ref") or op.get("assignment") or "")
+            ent = entities.get(target)
+            if ent is not None:
+                base = bbox_overrides.get(target, _entity_origin_size(ent))
+                bbox_overrides[target] = _thickened_origin_size(
+                    ent,
+                    base[0],
+                    base[1],
+                    op.get("thickness", ent.get("thickness")),
+                    both_sides=bool(op.get("both_sides", False)),
+                    normal_axis=op.get("normal_axis", ent.get("normal_axis")),
+                )
+        elif kind in GEOMETRY_OPS:
+            known = {
+                eid: _bounds_from_row(*bbox_overrides.get(eid, _entity_origin_size(entities[eid])))
+                for eid in operation_targets(op)
+            }
+            removed, changed = geometry_effect(op, known)
+            consumed.update(removed)
+            bbox_overrides.update((eid, origin_size(bounds)) for eid, bounds in changed.items())
     return consumed, bbox_overrides
 
 
@@ -171,6 +299,13 @@ def compare_reopen_to_plan(
     ports_by_name = {str(p.get("name")): p for p in (reopen.get("ports") or [])}
     boundaries = list(reopen.get("boundaries") or [])
     consumed_entities, bbox_overrides = _boolean_plan_effects(plan)
+    if any(op.get("op") in GEOMETRY_OPS for op in plan.get("operations") or []):
+        errors.extend(f"consumed object {eid} still exists" for eid in sorted(consumed_entities & objects.keys()))
+    covered_entities = {
+        str(op.get("entity_id") or op.get("entity_ref") or op.get("assignment") or "")
+        for op in (plan.get("operations") or [])
+        if op.get("op") == "cover_lines"
+    }
 
     for ent in plan.get("entities") or []:
         eid = str(ent.get("id"))
@@ -205,6 +340,35 @@ def compare_reopen_to_plan(
                 errors.append(
                     f"{eid}.material mismatch plan={ent.get('material')!r} got={got_mat!r}"
                 )
+        ent_type = str(ent.get("type") or "")
+        if ent_type == "equation_curve":
+            for field in ("x_t", "y_t", "z_t"):
+                if field in got and not _expression_close(got.get(field), ent.get(field)):
+                    errors.append(
+                        f"{eid}.{field} mismatch plan={ent.get(field)!r} got={got.get(field)!r}"
+                    )
+        elif ent_type == "polyline":
+            expected_points = ent.get("points") or []
+            got_points = got.get("points")
+            if isinstance(got_points, list):
+                if len(got_points) != len(expected_points):
+                    errors.append(f"{eid}.points count mismatch")
+                elif expected_points and (
+                    any(
+                        len(got_points[index]) != 3
+                        or any(not _num_close(a, b) for a, b in zip(got_points[index], expected_points[index]))
+                        for index in (0, -1)
+                    )
+                ):
+                    errors.append(f"{eid}.points endpoints mismatch")
+            if "point_count" in got and got.get("point_count") != len(expected_points):
+                errors.append(f"{eid}.point_count mismatch")
+            if "covered" in got:
+                expected_covered = bool(ent.get("cover_surface", False) or eid in covered_entities)
+                if got.get("covered") is not expected_covered:
+                    errors.append(
+                        f"{eid}.covered mismatch plan={expected_covered} got={got.get('covered')!r}"
+                    )
     for port in plan.get("ports") or []:
         name = str(port.get("name"))
         got = ports_by_name.get(name)
@@ -229,6 +393,13 @@ def compare_reopen_to_plan(
                 errors.append(
                     f"port:{name}.entity_ref mismatch plan={plan_ref!r} got={got_ref!r}"
                 )
+        if port.get("type") == "Floquet Port":
+            if str(got.get("type") or "").lower() != "floquet port":
+                errors.append(f"port:{port['name']}.type mismatch")
+            if got.get("modes") is None:
+                unknowns.append(f"port:{port['name']}.modes")
+            elif got["modes"] != port.get("modes", 2):
+                errors.append(f"port:{port['name']}.modes mismatch")
         if port.get("impedance_ohm") is not None:
             if got.get("impedance_ohm") in (None, "unknown"):
                 # Impedance props are frequently opaque on reopen; name+geometry gate remains.
@@ -264,8 +435,11 @@ def compare_reopen_to_plan(
     for boundary in plan.get("boundaries") or []:
         bid = str(boundary.get("id") or boundary.get("entity_ref"))
         match = None
-        for row in boundaries:
-            if str(row.get("id") or "") == bid or str(row.get("entity_ref") or "") == str(
+        strict_name = boundary.get("type") in BOUNDARY_TYPES.values()
+        candidates = ([row for row in boundaries if bid in {str(row.get("id")), str(row.get("name"))}]
+                      if strict_name else boundaries)
+        for row in candidates:
+            if str(row.get("id") or row.get("name") or "") == bid or str(row.get("entity_ref") or "") == str(
                 boundary.get("entity_ref")
             ):
                 match = row
@@ -275,7 +449,7 @@ def compare_reopen_to_plan(
                 if str(row.get("entity_ref") or "unknown") == str(boundary.get("entity_ref")):
                     match = row
                     break
-        if match is None:
+        if match is None and not strict_name:
             # Accept radiation boundary recorded by entity_ref alone.
             for row in boundaries:
                 if str(row.get("entity_ref")) == str(boundary.get("entity_ref")) and str(
@@ -283,7 +457,7 @@ def compare_reopen_to_plan(
                 ) == str(boundary.get("type")):
                     match = row
                     break
-        if match is None:
+        if match is None and not strict_name:
             # AEDT may rename Rad1/Radiation and omit entity_ref; accept unique type match.
             btype = str(boundary.get("type") or "").lower()
             same_type = [
@@ -326,6 +500,35 @@ def compare_reopen_to_plan(
                 unknowns.append(f"boundary:{bid}.type")
             elif str(match["type"]).lower() != str(boundary.get("type")).lower():
                 errors.append(f"boundary:{bid}.type mismatch")
+            if str(boundary.get("type") or "").lower() == "lumped rlc":
+                for field, unit in (("resistance_ohm", "ohm"), ("inductance_h", "H"), ("capacitance_f", "F")):
+                    wanted = boundary.get(field)
+                    if wanted is None:
+                        continue
+                    actual = match.get(field)
+                    if actual in (None, "", "unknown"):
+                        unknowns.append(f"boundary:{bid}.{field}")
+                    elif not (_resistance_close(actual, wanted) if unit == "ohm"
+                              else _reactive_value_close(actual, wanted, unit)):
+                        errors.append(f"boundary:{bid}.{field} mismatch plan={wanted!r} got={actual!r}")
+
+    variable_ops = [
+        op for op in (plan.get("operations") or []) if op.get("op") == "set_design_variable"
+    ]
+    if variable_ops:
+        if "design_variables" not in reopen:
+            unknowns.extend(f"design_variables.{op.get('name')}" for op in variable_ops)
+        else:
+            reopened_variables = reopen.get("design_variables") or {}
+            for op in variable_ops:
+                var_name = str(op.get("name"))
+                if var_name not in reopened_variables:
+                    errors.append(f"missing design variable {var_name}")
+                elif not _expression_close(reopened_variables.get(var_name), op.get("expression")):
+                    errors.append(
+                        f"design variable {var_name} mismatch "
+                        f"plan={op.get('expression')!r} got={reopened_variables.get(var_name)!r}"
+                    )
 
     if extension_checkers:
         for checker in extension_checkers:
@@ -359,6 +562,7 @@ class ScriptedBuildBackend:
         self.created_objects: list[dict[str, Any]] = []
         self.ports: list[dict[str, Any]] = []
         self.boundaries: list[dict[str, Any]] = []
+        self.design_variables: dict[str, str] = {}
         self.project_path: Path | None = None
         self.design_name: str | None = None
         self._owned = False
@@ -382,6 +586,7 @@ class ScriptedBuildBackend:
                 "objects": [],
                 "ports": [],
                 "boundaries": [],
+                "design_variables": {},
                 "hfss_solved": False,
             },
         )
@@ -402,6 +607,8 @@ class ScriptedBuildBackend:
         entity_id = op.get("entity_id") or op.get("entity_ref")
         entities = {e["id"]: e for e in plan.get("entities") or [] if e.get("id")}
         ports = {p["name"]: p for p in plan.get("ports") or [] if p.get("name")}
+        if name in UNIVERSAL_CAD_OPERATIONS:
+            return self._apply_universal(op, entities)
         if name == "define_material":
             mat_name = str(op.get("name") or op.get("material") or "")
             if not mat_name:
@@ -412,6 +619,123 @@ class ScriptedBuildBackend:
                 "permittivity": op.get("permittivity"),
                 "dielectric_loss_tangent": op.get("dielectric_loss_tangent"),
             }
+        if name == "set_design_variable":
+            var_name = str(op.get("name") or "").strip()
+            expression = op.get("expression")
+            if not var_name or expression in (None, "") or isinstance(expression, bool):
+                return {"status": "failed", "error": "set_design_variable requires non-empty name and expression"}
+            self.design_variables[var_name] = str(expression)
+            return {"status": "applied", "name": var_name, "expression": str(expression)}
+        if name == "create_equationbased_curve":
+            ent = entities.get(str(entity_id))
+            if not ent:
+                return {"status": "failed", "error": f"unknown entity {entity_id}"}
+            exp_origin, exp_size = _entity_origin_size(ent)
+            obj = {
+                "plan_id": entity_id,
+                "object_name": str(entity_id),
+                "type": "equation_curve",
+                "x_t": ent.get("x_t"),
+                "y_t": ent.get("y_t"),
+                "z_t": ent.get("z_t"),
+                "t_start": ent.get("t_start"),
+                "t_end": ent.get("t_end"),
+                "num_points": ent.get("num_points"),
+                "origin": exp_origin,
+                "size": exp_size,
+                "material": ent.get("material"),
+                "is_parametric": True,
+            }
+            self.created_objects.append(obj)
+            return {"status": "applied", "object": obj}
+        if name == "create_polyline":
+            ent = entities.get(str(entity_id))
+            if not ent:
+                return {"status": "failed", "error": f"unknown entity {entity_id}"}
+            exp_origin, exp_size = _entity_origin_size(ent)
+            obj = {
+                "plan_id": entity_id,
+                "object_name": str(entity_id),
+                "type": "polyline",
+                "points": list(ent.get("points") or []),
+                "point_count": len(ent.get("points") or []),
+                "closed": bool(op.get("closed", op.get("close_surface", ent.get("closed", False)))),
+                "covered": bool(op.get("cover_surface", ent.get("cover_surface", False))),
+                "origin": exp_origin,
+                "size": exp_size,
+                "material": ent.get("material"),
+            }
+            self.created_objects.append(obj)
+            return {"status": "applied", "object": obj}
+        if name == "cover_lines":
+            target = str(op.get("entity_id") or op.get("entity_ref") or op.get("assignment") or "")
+            obj = next(
+                (row for row in self.created_objects if str(row.get("plan_id") or row.get("object_name")) == target),
+                None,
+            )
+            if obj is None:
+                return {"status": "failed", "error": f"cover_lines target missing: {target}"}
+            obj["covered"] = True
+            return {"status": "applied", "entity_ref": target, "covered": True}
+        if name == "thicken_sheet":
+            target = str(op.get("entity_id") or op.get("entity_ref") or op.get("assignment") or "")
+            obj = next(
+                (row for row in self.created_objects if str(row.get("plan_id") or row.get("object_name")) == target),
+                None,
+            )
+            if obj is None:
+                return {"status": "failed", "error": f"thicken_sheet target missing: {target}"}
+            thickness = op.get("thickness")
+            if thickness in (None, ""):
+                return {"status": "failed", "error": "thicken_sheet requires thickness"}
+            ent = entities.get(target, {})
+            origin, size = _thickened_origin_size(
+                ent,
+                obj.get("origin"),
+                obj.get("size"),
+                thickness,
+                both_sides=bool(op.get("both_sides", False)),
+                normal_axis=op.get("normal_axis", ent.get("normal_axis")),
+            )
+            obj.update(
+                {
+                    "thickened": True,
+                    "thickness": thickness,
+                    "both_sides": bool(op.get("both_sides", False)),
+                    "origin": origin,
+                    "size": size,
+                }
+            )
+            return {"status": "applied", "object": obj}
+        if name == "assign_lumped_rlc_to_sheet":
+            entity_ref = str(op.get("entity_ref") or op.get("entity_id") or op.get("assignment") or "")
+            plan_boundary = next(
+                (
+                    row
+                    for row in (plan.get("boundaries") or [])
+                    if str(row.get("id") or "") == str(op.get("boundary_id") or op.get("name") or "")
+                    or str(row.get("entity_ref") or "") == entity_ref
+                ),
+                {},
+            )
+            resistance = op.get("resistance_ohm", plan_boundary.get("resistance_ohm"))
+            inductance = op.get("inductance_h", plan_boundary.get("inductance_h"))
+            capacitance = op.get("capacitance_f", plan_boundary.get("capacitance_f"))
+            if not entity_ref or all(value is None for value in (resistance, inductance, capacitance)):
+                return {"status": "failed", "error": "lumped RLC requires entity_ref and an R, L or C value"}
+            boundary = {
+                "id": op.get("boundary_id") or plan_boundary.get("id") or op.get("name"),
+                "name": op.get("name") or op.get("boundary_id") or plan_boundary.get("id"),
+                "entity_ref": entity_ref,
+                "type": "Lumped RLC",
+                "resistance_ohm": resistance,
+                "inductance_h": inductance,
+                "capacitance_f": capacitance,
+                "rlc_type": op.get("rlc_type", plan_boundary.get("rlc_type", "Parallel")),
+                "start_direction": op.get("start_direction", plan_boundary.get("start_direction", 0)),
+            }
+            self.boundaries.append(boundary)
+            return {"status": "applied", "boundary": boundary}
         if name in {"create_box", "create_rectangle", "create_air_region", "create_cylinder", "create_circle"}:
             ent = entities.get(str(entity_id))
             if not ent:
@@ -518,6 +842,37 @@ class ScriptedBuildBackend:
             return {"status": "applied", "boundary": boundary}
         return {"status": "unsupported", "op": name}
 
+    def _apply_universal(self, op, entities):
+        kind = op["op"]
+        active = {o["plan_id"]: o for o in self.created_objects}
+        if kind in CREATE_TYPES:
+            eid = op["entity_id"]
+            ent = entities[eid]
+            origin, size = _entity_origin_size(ent)
+            obj = {"plan_id": eid, "object_name": eid, "type": ent["type"],
+                   "origin": origin, "size": size, "material": ent.get("material")}
+            self.created_objects.append(obj)
+            return {"status": "applied", "object": obj}
+        if kind in GEOMETRY_OPS:
+            refs = operation_targets(op)
+            if any(eid not in active for eid in refs):
+                return {"status": "failed", "error": f"{kind} references unavailable entities: {refs}"}
+            known = {eid: _bounds_from_row(active[eid].get("origin"), active[eid].get("size")) for eid in refs}
+            removed, changed = geometry_effect(op, known)
+            self.created_objects = [o for o in self.created_objects if o["plan_id"] not in removed]
+            for eid, bounds in changed.items():
+                if eid not in active:
+                    active[eid] = {**active[refs[0]], "plan_id": eid, "object_name": eid}
+                    self.created_objects.append(active[eid])
+                active[eid]["origin"], active[eid]["size"] = origin_size(bounds)
+            return {"status": "applied", "consumed": removed, "entities": list(changed)}
+        record = em_record(op)
+        if kind == "assign_floquet_port":
+            self.ports.append(record)
+            return {"status": "applied", "port": record}
+        self.boundaries.append(record)
+        return {"status": "applied", "boundary": record}
+
     def save(self) -> dict[str, Any]:
         if self.project_path is None:
             return {"status": "failed", "error": "no project"}
@@ -529,6 +884,7 @@ class ScriptedBuildBackend:
             "objects": self.created_objects,
             "ports": self.ports,
             "boundaries": self.boundaries,
+            "design_variables": dict(self.design_variables),
             "hfss_solved": False,
             "saved_at_utc": datetime.now(timezone.utc).isoformat(),
         }
@@ -562,6 +918,7 @@ class ScriptedBuildBackend:
             "objects": data.get("objects") or [],
             "ports": data.get("ports") or [],
             "boundaries": data.get("boundaries") or [],
+            "design_variables": dict(data.get("design_variables") or self.design_variables),
             "hfss_solved": False,
             "backend": "scripted",
             "errors": [],
@@ -784,6 +1141,10 @@ def execute_modeling_plan(
             save_result = backend.save()
             report["save"] = save_result
             report["saved"] = save_result.get("status") == "saved"
+            if report["saved"] and isinstance(backend, ScriptedBuildBackend):
+                from antenna_agent.hfss.copy_guard import record_owned_work_copy
+
+                record_owned_work_copy(workspace, out_path)
             if not report["saved"]:
                 report["partial"] = True
                 report["error"] = {"type": "save_failed", "message": str(save_result)}

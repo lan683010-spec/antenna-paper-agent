@@ -648,7 +648,7 @@
             <span id="keyStatusBadge" class="badge badge-warn">未配置 Key</span>
           </h2>
           <p class="card-desc">
-            只需粘贴 API Key，自动识别服务商并拉取可用模型。<strong>密钥保存在本机用户目录，重启后仍然可用；只有手动清除才会删除。</strong>页面和接口不会回显密钥。
+            只需粘贴 API Key，自动识别服务商并拉取可用模型。<strong>密钥只在当前服务会话中使用，重启后需重新输入或设置环境变量。</strong>页面和接口不会回显密钥。
             <button class="btn btn-sm" type="button" style="margin-left:6px;padding:2px 8px;font-size:11px;" onclick="toggleFreeApiTip()">💡 免费 API 获取指引</button>
           </p>
 
@@ -942,7 +942,7 @@
       const ok = s && s.api_key_configured;
       hint.className = ok ? "badge badge-ok" : "badge badge-warn";
       const keyLabel = s && (s.api_key_source === "saved" || s.api_key_source === "memory")
-        ? "本机已保存"
+        ? "当前会话"
         : "环境变量";
       hint.textContent = ok
         ? `当前模型：${s.llm_model} (${keyLabel})`
@@ -973,7 +973,7 @@
       if (s.api_key_configured) {
         keyBadge.className = "badge badge-ok";
         keyBadge.textContent = (s.api_key_source === "saved" || s.api_key_source === "memory")
-          ? "已就绪（本机已保存）"
+          ? "已就绪（当前会话）"
           : "已就绪（环境变量）";
       } else {
         keyBadge.className = "badge badge-warn";
@@ -1144,7 +1144,7 @@
         });
         applyStateToUI(data);
         document.getElementById("detectBanner").style.display = "none";
-        showToast("已清除当前服务商保存在本机的 API Key");
+        showToast("已清除当前服务商的会话 API Key");
       } catch (err) {
         showToast("清除失败：" + err.message);
       }

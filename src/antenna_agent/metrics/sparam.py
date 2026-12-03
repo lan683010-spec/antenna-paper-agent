@@ -41,7 +41,7 @@ def validate_sparam_dataset(data: dict[str, Any]) -> dict[str, Any]:
     if z0 is None or not _finite(z0) or float(z0) <= 0:
         errors.append("reference_impedance_ohm must be positive finite")
     unit = data.get("frequency_unit")
-    if unit not in (None, "Hz", "kHz", "MHz", "GHz"):
+    if unit not in ("Hz", "kHz", "MHz", "GHz"):
         errors.append(f"unsupported frequency_unit: {unit!r}")
     sri = data.get("s_ri")
     if not isinstance(sri, list) or not sri:
