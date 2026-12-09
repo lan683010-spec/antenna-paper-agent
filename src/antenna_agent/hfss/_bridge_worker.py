@@ -805,6 +805,23 @@ def _handle_submit_analyze(payload: dict[str, Any]) -> tuple[dict[str, Any], int
         }
         call_kwargs = _filter_analyze_kwargs(backend, raw_kwargs)
         analyze_out = backend.analyze_setup(**call_kwargs)
+        # Persist solved project so subsequent hfss-export sessions can read results,
+        # and refresh ownership record if AEDT's atomic save replaced the NTFS inode.
+        save = getattr(getattr(backend, "_hfss", None), "save_project", None)
+        if analyze_out.get("ok") and callable(save):
+            try:
+                if hasattr(backend, "verify_mutation_target"):
+                    backend.verify_mutation_target()
+                if save() is not False:
+                    analyze_out["saved"] = True
+                    if payload.get("workspace") and work:
+                        from antenna_agent.hfss.copy_guard import record_owned_work_copy
+                        from antenna_agent.paths import normalize_workspace
+
+                        src_proj = Path(str(payload["source_project"])) if payload.get("source_project") else None
+                        record_owned_work_copy(normalize_workspace(payload["workspace"]), Path(str(work)), source_project=src_proj)
+            except Exception as exc:  # noqa: BLE001
+                analyze_out.setdefault("warnings", []).append(f"post_analyze_save: {type(exc).__name__}: {exc}")
         # Same-session export avoids brittle reopen (OpenProject/ExportNetworkData hangs
         # on AEDT 2026.1 with non-ASCII work_copy paths).
         if (
@@ -1647,6 +1664,16 @@ def _handle_create_setup_and_sweep(payload: dict[str, Any]) -> tuple[dict[str, A
                 if save() is False:
                     raise RuntimeError("save_project returned False")
                 out["saved"] = True
+                if payload.get("workspace") and work:
+                    from antenna_agent.hfss.copy_guard import record_owned_work_copy
+                    from antenna_agent.paths import normalize_workspace
+
+                    src_proj = Path(str(payload["source_project"])) if payload.get("source_project") else None
+                    record_owned_work_copy(
+                        normalize_workspace(payload["workspace"]),
+                        Path(str(work)),
+                        source_project=src_proj,
+                    )
             except Exception as exc:  # noqa: BLE001
                 out["ok"] = False
                 out["saved"] = False

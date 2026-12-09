@@ -724,15 +724,18 @@ class LivePyaedtBackend:
             reader = getattr(self._hfss, "get_setup", None)
             current = reader(setup_name) if callable(reader) else setup
             actual = getattr(current, "properties", None)
+            fallback_props = getattr(current, "props", None)
             if actual is None:
-                actual = current.props
+                actual = fallback_props or {}
             aliases = {
                 "Frequency": ("Frequency", "Solution Freq", "Solution Frequency"),
-                "MaximumPasses": ("MaximumPasses", "Maximum Passes", "Maximum Number of Passes"),
-                "MaxDeltaS": ("MaxDeltaS", "Max Delta S", "Maximum Delta S"),
+                "MaximumPasses": ("MaximumPasses", "Maximum Passes", "Maximum Number of Passes", "Passes"),
+                "MaxDeltaS": ("MaxDeltaS", "Max Delta S", "Maximum Delta S", "Delta S"),
             }
             for key, expected in props.items():
                 observed = next((actual[name] for name in aliases[key] if name in actual), None)
+                if observed is None and isinstance(fallback_props, dict):
+                    observed = next((fallback_props[name] for name in aliases[key] if name in fallback_props), None)
                 if key == "Frequency":
                     import re
 
@@ -1106,16 +1109,29 @@ class LivePyaedtBackend:
                 try:
                     flag = getattr(setup, "is_solved", None)
                     if callable(flag):
-                        return bool(flag())
-                    if flag is not None:
-                        return bool(flag)
+                        if bool(flag()):
+                            return True
+                    elif flag is True:
+                        return True
                 except Exception:  # noqa: BLE001
                     pass
                 try:
                     props = getattr(setup, "props", {}) or {}
-                    return bool(props.get("IsSolved") or props.get("Solved"))
+                    if bool(props.get("IsSolved") or props.get("Solved")):
+                        return True
                 except Exception:  # noqa: BLE001
-                    return False
+                    pass
+                # AEDT 2023.1 + PyAEDT 1.8: setup.is_solved may fail or stay False even
+                # after synchronous analyze() finishes, while existing_analysis_sweeps
+                # immediately lists "<setup_name> : LastAdaptive" / sweeps.
+                try:
+                    sweeps = list(getattr(self._hfss, "existing_analysis_sweeps", None) or [])
+                    prefix = f"{setup_name} :"
+                    if any(str(s).startswith(prefix) for s in sweeps):
+                        return True
+                except Exception:  # noqa: BLE001
+                    pass
+                return False
 
             # Some AEDT/PyAEDT builds return from analyze() before the sweep is
             # marked solved — poll until solved or wall/deadline.
@@ -1236,6 +1252,136 @@ class LivePyaedtBackend:
             "errors": errors,
         }
 
+    def _export_farfield_via_report_setup(
+        self, *, setup_sweep: str, sphere_name: str,
+        frequency_ghz: float | None, principal_phi_deg: tuple[float, ...],
+    ) -> dict[str, Any] | None:
+        """Native ReportSetup CSV fallback for AEDT versions (e.g. 2023.1) where
+        PyAEDT post.get_solution_data raises KeyError on legacy solution-type labels."""
+        import csv
+        import shutil
+        import tempfile
+        from uuid import uuid4
+
+        from antenna_agent.hfss.farfield import EXPRESSIONS, summarize
+        from antenna_agent.hfss.solver_paths import aedt_api_path
+
+        odesign = getattr(self._hfss, "odesign", None)
+        get_module = getattr(odesign, "GetModule", None)
+        if not callable(get_module):
+            return None
+        try:
+            orep = get_module("ReportSetup")
+        except Exception:  # noqa: BLE001
+            return None
+        if orep is None or not callable(getattr(orep, "CreateReport", None)):
+            return None
+
+        parent = self._opened_work_copy.parent if self._opened_work_copy else self.workspace
+        if parent is None and self.path_alias:
+            parent = Path(self.path_alias["from"])
+        if parent is None and self._injected:
+            parent = Path(tempfile.gettempdir())
+        if parent is None:
+            return None
+
+        temp_dir: Path | None = None
+        report_name = f"AA_FF_{uuid4().hex[:8]}"
+        try:
+            directory = aedt_api_path(parent.absolute(), self.path_alias)
+            temp_dir = Path(directory) / f"aa_ff_{uuid4().hex}"
+            temp_dir.mkdir()
+            csv_path = temp_dir / "farfield.csv"
+            freq_filter = [f"{frequency_ghz}GHz"] if frequency_ghz is not None else ["All"]
+            y_exprs = [
+                EXPRESSIONS["peak_realized_gain_dbi"],
+                EXPRESSIONS["peak_gain_dbi"],
+                EXPRESSIONS["peak_directivity_dbi"],
+            ]
+            orep.CreateReport(
+                report_name,
+                "Far Fields",
+                "Rectangular Plot",
+                setup_sweep,
+                ["Context:=", sphere_name],
+                ["Theta:=", ["All"], "Phi:=", ["All"], "Freq:=", freq_filter],
+                ["X Component:=", "Theta", "Y Component:=", y_exprs],
+            )
+            orep.ExportToFile(report_name, str(csv_path), False)
+            if not csv_path.is_file() or csv_path.stat().st_size < 8:
+                return None
+
+            with csv_path.open("r", encoding="utf-8-sig", newline="") as handle:
+                rows = list(csv.reader(handle))
+            if len(rows) < 2:
+                return None
+            header = rows[0]
+
+            def _unit_scale(col_name: str, kind: str) -> float:
+                low = col_name.lower()
+                if kind == "freq":
+                    if "[hz]" in low:
+                        return 1e-9
+                    if "[khz]" in low:
+                        return 1e-6
+                    if "[mhz]" in low:
+                        return 1e-3
+                    return 1.0
+                return 180.0 / math.pi if "[rad]" in low else 1.0
+
+            freq_col = next((i for i, h in enumerate(header) if "freq" in h.lower()), None)
+            theta_col = next((i for i, h in enumerate(header) if "theta" in h.lower()), None)
+            phi_col = next((i for i, h in enumerate(header) if "phi" in h.lower()), None)
+            f_scale = _unit_scale(header[freq_col], "freq") if freq_col is not None else 1.0
+            t_scale = _unit_scale(header[theta_col], "angle") if theta_col is not None else 1.0
+            p_scale = _unit_scale(header[phi_col], "angle") if phi_col is not None else 1.0
+
+            metric_cols: dict[str, int] = {}
+            for key in ("peak_realized_gain_dbi", "peak_gain_dbi", "peak_directivity_dbi"):
+                needle = EXPRESSIONS[key].lower()
+                col_idx = next((i for i, h in enumerate(header) if needle in h.lower()), None)
+                if col_idx is not None:
+                    metric_cols[key] = col_idx
+            if not metric_cols:
+                return None
+
+            series: dict[str, list[tuple[float | None, float | None, float | None, float]]] = {
+                k: [] for k in EXPRESSIONS
+            }
+            for row in rows[1:]:
+                if len(row) < len(header):
+                    continue
+                try:
+                    fv = float(row[freq_col]) * f_scale if freq_col is not None else frequency_ghz
+                    tv = float(row[theta_col]) * t_scale if theta_col is not None else None
+                    pv = float(row[phi_col]) * p_scale if phi_col is not None else None
+                except (ValueError, IndexError):
+                    continue
+                for key, col_idx in metric_cols.items():
+                    try:
+                        val = float(row[col_idx])
+                    except (ValueError, IndexError):
+                        continue
+                    if math.isfinite(val):
+                        series[key].append((fv, tv, pv, val))
+
+            result = summarize(series, frequency_ghz=frequency_ghz, principal_phi_deg=principal_phi_deg)
+            if result.get("ok"):
+                result["export_method"] = "native_report_setup"
+                return result
+            return None
+        except Exception:  # noqa: BLE001
+            return None
+        finally:
+            try:
+                delete_fn = getattr(orep, "DeleteReports", None)
+                if callable(delete_fn):
+                    delete_fn([report_name])
+            except Exception:  # noqa: BLE001
+                pass
+            if temp_dir is not None:
+                shutil.rmtree(temp_dir, ignore_errors=True)
+
     def export_farfield(
         self, *, setup_name: str | None = None, sweep_name: str | None = None,
         sphere_name: str = "InfiniteSphere1", frequency_ghz: float | None = None,
@@ -1248,11 +1394,25 @@ class LivePyaedtBackend:
         setup = setup_name or "Setup1"
         sweep = sweep_name or "LastAdaptive"
         setup_sweep = f"{setup} : {sweep}"
-        return {
-            **read_farfield(
-                self._hfss.post.get_solution_data, setup_sweep_name=setup_sweep,
+        post = getattr(self._hfss, "post", None)
+        getter = getattr(post, "get_solution_data", None)
+        result = (
+            read_farfield(
+                getter, setup_sweep_name=setup_sweep,
                 sphere_name=sphere_name, frequency_ghz=frequency_ghz, principal_phi_deg=principal_phi_deg,
-            ),
+            )
+            if callable(getter)
+            else {"ok": False, "errors": ["post.get_solution_data unavailable"]}
+        )
+        if not result.get("ok"):
+            native = self._export_farfield_via_report_setup(
+                setup_sweep=setup_sweep, sphere_name=sphere_name,
+                frequency_ghz=frequency_ghz, principal_phi_deg=principal_phi_deg,
+            )
+            if native and native.get("ok"):
+                result = native
+        return {
+            **result,
             "source_mode": "live", "setup_name": setup, "sweep_name": sweep,
             "sphere_name": sphere_name, "setup_sweep_name": setup_sweep,
         }
@@ -1309,7 +1469,13 @@ class LivePyaedtBackend:
 
             touchstone_ok = False
             used_sweep: str | None = None
-            if hasattr(self._hfss, "export_touchstone"):
+            export_method = "export_touchstone"
+            export_path: str | None = None
+
+            def _ensure_export_dir() -> Path:
+                nonlocal temp_dir
+                if temp_dir is not None:
+                    return temp_dir
                 from antenna_agent.hfss.solver_paths import aedt_api_path
 
                 parent = self._opened_work_copy.parent if self._opened_work_copy else self.workspace
@@ -1325,7 +1491,12 @@ class LivePyaedtBackend:
                 candidate = Path(directory) / f"aa_export_{uuid4().hex}"
                 candidate.mkdir()
                 temp_dir = candidate
-                export_path = str(temp_dir / "export.s1p")
+                return temp_dir
+
+            if hasattr(self._hfss, "export_touchstone"):
+                export_dir = _ensure_export_dir()
+                n_ports = len(port_order) if port_order else 1
+                export_path = str(export_dir / f"export.s{max(1, n_ports)}p")
                 fn = self._hfss.export_touchstone
                 for sweep in sweep_candidates:
                     try:
@@ -1359,7 +1530,55 @@ class LivePyaedtBackend:
             else:
                 attempt_errors.append("PyAEDT export_touchstone unavailable")
 
-            if touchstone_ok:
+            # Native AEDT Solutions.ExportNetworkData fallback (handles AEDT 2023.1 where
+            # PyAEDT 1.8 post.get_solution_data and hfss.osolution can fail).
+            if not touchstone_ok and odesign is not None and callable(getattr(odesign, "GetModule", None)):
+                try:
+                    osol = odesign.GetModule("Solutions")
+                except Exception as exc:  # noqa: BLE001
+                    osol = None
+                    attempt_errors.append(f"GetModule(Solutions): {type(exc).__name__}: {exc}")
+                if osol is not None and callable(getattr(osol, "ExportNetworkData", None)):
+                    export_dir = _ensure_export_dir()
+                    n_ports = len(port_order) if port_order else 1
+                    native_path = str(export_dir / f"native_export.s{max(1, n_ports)}p")
+                    for sweep in sweep_candidates:
+                        out = Path(native_path)
+                        if out.exists():
+                            out.unlink()
+                        try:
+                            osol.ExportNetworkData(
+                                "",
+                                [f"{setup}:{sweep}"],
+                                3,
+                                native_path,
+                                ["All"],
+                                True,
+                                float(reference_impedance_ohm),
+                                "S",
+                                -1,
+                                1,
+                                15,
+                                True,
+                                True,
+                                False,
+                            )
+                        except Exception as exc:  # noqa: BLE001
+                            attempt_errors.append(
+                                f"native_export_network_data/{sweep}: {type(exc).__name__}: {exc}"
+                            )
+                            continue
+                        if out.is_file() and out.stat().st_size >= 8:
+                            export_path = native_path
+                            touchstone_ok = True
+                            used_sweep = sweep
+                            export_method = "native_export_network_data"
+                            break
+                        attempt_errors.append(
+                            f"native_export_network_data/{sweep} produced empty/missing file"
+                        )
+
+            if touchstone_ok and export_path is not None:
                 try:
                     data = import_touchstone_ri(
                         Path(export_path).read_text(encoding="utf-8", errors="replace"),
@@ -1380,7 +1599,7 @@ class LivePyaedtBackend:
                 data["note"] = "Live Touchstone export parsed to sparam_v1"
                 data["setup_name"] = setup
                 data["sweep_name"] = used_sweep
-                data["export_method"] = "export_touchstone"
+                data["export_method"] = export_method
                 data.update(_sparam_v1_to_s11_series(data))
                 data.update(_sweep_flags(data.get("frequencies_ghz", []), str(used_sweep)))
                 data["phase_available"] = True

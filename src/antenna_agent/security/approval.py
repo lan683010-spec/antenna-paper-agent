@@ -354,7 +354,7 @@ def issue_approval(
     path = resolve_under_workspace(workspace, rel)
     write_new_json_file(path, body)
     _append_ledger(workspace, {"event": "issued", "approval_id": approval_id, "op": op, "target": norm_target})
-    return {
+    out: dict[str, Any] = {
         "ok": True,
         "approval_id": approval_id,
         "rel": rel.replace("\\", "/"),
@@ -363,6 +363,14 @@ def issue_approval(
         "op": op,
         "target": norm_target,
     }
+    if op in _HIGH_RISK and _external_trust_dir(workspace) is None:
+        out["trust_isolation"] = "workspace_bootstrap"
+        out["warning"] = (
+            f"High-risk op {op!r} requires isolated operator trust: set "
+            f"{_TRUST_ROOT_ENV} to an absolute directory outside the workspace "
+            "and re-issue approval before executing."
+        )
+    return out
 
 
 def list_approvals(workspace: Path, *, include_consumed: bool = False) -> list[dict[str, Any]]:
@@ -463,12 +471,21 @@ def require_approval(
         return {"ok": True, "auto": True, "level": level}
 
     if not trust_established(workspace) or (op in _HIGH_RISK and not operator_trust_isolated(workspace)):
+        needs_external = op in _HIGH_RISK and not operator_trust_isolated(workspace)
+        hint = (
+            f"set {_TRUST_ROOT_ENV} to an absolute directory outside the workspace, "
+            f"then run: antenna_agent approve --workspace <ws> --op {op} --target {norm_target} --reason ..."
+            if needs_external
+            else "run: antenna_agent approve ... (establishes operator trust anchor first)"
+        )
         return {
             "ok": False,
             "error_type": "approval_untrusted",
             "op": op,
             "target": norm_target,
-            "hint": "run: antenna_agent approve ... (establishes operator trust anchor first)",
+            "requires_external_trust_root": needs_external,
+            "trust_root_env": _TRUST_ROOT_ENV if needs_external else None,
+            "hint": hint,
         }
 
     key = _signing_key(workspace)

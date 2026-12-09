@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path, PureWindowsPath
 from typing import Any, Protocol
@@ -81,12 +82,38 @@ def _material_close(got: Any, expected: Any) -> bool:
     return bool(_material_aliases(str(got)) & _material_aliases(str(expected)))
 
 
+_NUM_UNIT_EXPR = re.compile(
+    r"^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*([A-Za-zµμΩ°]+)\s*$"
+)
+
+
 def _expression_close(got: Any, expected: Any) -> bool:
     if got is None or expected is None:
         return False
-    if str(got).replace(" ", "") == str(expected).replace(" ", ""):
+    got_s = str(got).replace(" ", "")
+    exp_s = str(expected).replace(" ", "")
+    if got_s == exp_s:
         return True
-    return _num_close(got, expected)
+    if _num_close(got_s, exp_s):
+        return True
+    mg = _NUM_UNIT_EXPR.fullmatch(got_s)
+    me = _NUM_UNIT_EXPR.fullmatch(exp_s)
+    if mg and me:
+        ug, ue = mg.group(2), me.group(2)
+        same_unit = ug == ue or (ug.lower() == ue.lower() and ug.lower() not in {"mhz", "mohm"})
+        if same_unit:
+            return _num_close(mg.group(1), me.group(1))
+    return False
+
+
+def _integration_line_close(got: Any, expected: Any) -> bool:
+    if not (isinstance(got, list) and isinstance(expected, list)):
+        return False
+    if len(got) != 2 or len(expected) != 2:
+        return False
+    if any(not isinstance(v, (list, tuple)) or len(v) != 3 for v in (*got, *expected)):
+        return False
+    return all(_num_close(a, b) for av, bv in zip(got, expected) for a, b in zip(av, bv))
 
 
 def _resistance_close(got: Any, expected: Any) -> bool:
@@ -426,6 +453,11 @@ def compare_reopen_to_plan(
                         errors.append(f"port:{name}.integration_line mismatch")
                 except (KeyError, ValueError, TypeError):
                     unknowns.append(f"port:{name}.integration_line")
+            elif isinstance(got.get("integration_line"), list) and isinstance(
+                port.get("integration_line"), list
+            ):
+                if not _integration_line_close(got.get("integration_line"), port.get("integration_line")):
+                    errors.append(f"port:{name}.integration_line mismatch")
             elif got.get("integration_line") != port.get("integration_line"):
                 # Direction token vs endpoint list: require explicit match or recorded direction.
                 if got.get("integration_direction") != port.get("integration_line"):

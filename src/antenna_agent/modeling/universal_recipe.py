@@ -126,6 +126,7 @@ class _Compiler:
         self.by_id, self.planes, self.arrays = {}, {}, {}
         self.plane_expressions = {}
         self.probe_ports = []
+        self.conductive_sheets: list[str] = []
         self.aliases = {m: m for m in METALS | VACUUM}
         self.conductive = set(METALS)
         variables = recipe.get("variables", {})
@@ -391,6 +392,16 @@ class _Compiler:
             if material and (kind in {"rectangle", "circle", "polyline", "equation_curve", "equation_surface"}
                              or thick is not None):
                 self.ops.append({"op": "assign_material", "entity_id": eid, "material": material})
+            is_2d_sheet = (
+                thick is None
+                and not mods
+                and (
+                    kind in {"rectangle", "circle", "equation_surface"}
+                    or (kind == "polyline" and bool(self.by_id[eid].get("cover_surface")))
+                )
+            )
+            if is_2d_sheet and material in self.conductive:
+                self.conductive_sheets.append(eid)
 
     def cad(self):
         for row in self.rows("cad_operations"):
@@ -511,6 +522,7 @@ class _Compiler:
                         pad = self.part({"id": f"{eid}_Pad_{layer}", "type": "circle", "origin": [x, y, z],
                                          "radius": pad_radius, "material": material})[0]
                         self.ops.append({"op": "assign_material", "entity_id": pad, "material": material})
+                        self.conductive_sheets.append(pad)
             for (key, keep), tools in sorted(cuts.items(), key=lambda pair: not pair[0][1]):
                 self.ops.append({"op": "subtract", "blank": key, "tools": tools, "keep_originals": keep})
 
@@ -614,6 +626,7 @@ class _Compiler:
         else:
             self.part({"id": arm_id, "type": "rectangle", "origin": origin, "size": sizes, "material": material})
             self.ops.append({"op": "assign_material", "entity_id": arm_id, "material": material})
+            self.conductive_sheets.append(arm_id)
         return thickness, arm_id
 
     def probe_port(self, row, eid, suffix, x, y, z, radius, clearance, offset):
@@ -773,6 +786,7 @@ class _Compiler:
             if row["type"] == "air_region":
                 self.air(row)
         _, active, _ = _fold_geometry(self.partial())
+        em_assigned: set[str] = set()
         for row in rows:
             kind = row["type"]
             if kind == "air_region":
@@ -782,6 +796,7 @@ class _Compiler:
             refs = row.get("entity_refs") or ([ref] if ref else [])
             if not refs or not all(key in active for key in refs):
                 raise ValueError(f"{kind} references unavailable entities {refs}")
+            em_assigned.update(refs)
             if kind in {"lumped_port", "wave_port", "floquet_port"}:
                 name = _id(row.get("name") or row.get("id"))
                 if not ref:
@@ -832,6 +847,22 @@ class _Compiler:
                         raise ValueError("lumped_rlc requires at least one R, L or C value")
                 self.boundaries.append(record)
             self.ops.append(op)
+        # In HFSS, 2D conductive sheets do not use bulk material conductivity unless
+        # an explicit Perfect E or Finite Conductivity boundary is assigned.
+        existing_bids = {str(b.get("id") or "") for b in self.boundaries}
+        seen_auto: set[str] = set()
+        for eid in self.conductive_sheets:
+            if eid in seen_auto or eid not in active or eid in em_assigned:
+                continue
+            seen_auto.add(eid)
+            bid = f"{eid}_AutoPEC"
+            idx = 2
+            while bid in existing_bids:
+                bid = f"{eid}_AutoPEC_{idx}"
+                idx += 1
+            existing_bids.add(bid)
+            self.boundaries.append({"id": bid, "type": "Perfect E", "entity_ref": eid})
+            self.ops.append({"op": "assign_perfect_e", "boundary_id": bid, "entity_ref": eid})
 
     def offset_line(self, value, xy):
         line = self.line(value)

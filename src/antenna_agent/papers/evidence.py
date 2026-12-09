@@ -145,9 +145,40 @@ def known_c01_doubt_issues() -> list[dict[str, Any]]:
     ]
 
 
+def load_case_symbol_aliases(
+    workspace: Path | None, case_id: str
+) -> dict[str, list[str]] | None:
+    """Load case-local symbol aliases from cases/<case_id>/symbol_aliases.json."""
+    if workspace is None:
+        return None
+    rel = f"cases/{case_id}/symbol_aliases.json"
+    try:
+        path = resolve_under_workspace(workspace, rel)
+    except Exception:  # noqa: BLE001
+        return None
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(data, dict) or data.get("case_id") != case_id:
+        return None
+    raw_aliases = data.get("aliases")
+    if not isinstance(raw_aliases, dict):
+        return None
+    out: dict[str, list[str]] = {}
+    for sym, pats in raw_aliases.items():
+        if isinstance(sym, str) and sym.strip() and isinstance(pats, list):
+            cleaned = [str(p) for p in pats if isinstance(p, str) and p.strip()]
+            if cleaned:
+                out[sym.strip()] = cleaned
+    return out or None
+
+
 def _compile_symbol_pattern(aliases: list[str]) -> re.Pattern[str]:
     body = "|".join(f"(?:{a})" for a in aliases)
-    return re.compile(rf"(?<![A-Za-z0-9_])(?:{body})(?![A-Za-z0-9_])", re.I)
+    return re.compile(rf"(?<![A-Za-z0-9_εɛΔλθφ])(?:{body})(?![A-Za-z0-9_])", re.I)
 
 
 def resolve_symbol_patterns(
@@ -342,19 +373,91 @@ def _assignment_trailing_ok(trailing: str, *, had_unit: bool) -> bool:
 
 
 _DISCOVERY_SYMBOL = re.compile(
-    r"(?<![A-Za-z0-9_])(?P<symbol>[A-Za-z](?:[A-Za-z0-9]*(?:_[A-Za-z0-9]+)*)?)"
+    r"(?<![A-Za-z0-9_εɛΔλθφ])(?P<symbol>(?:[εɛΔλ])?[A-Za-z](?:[A-Za-z0-9]*(?:_[A-Za-z0-9]+)*)?)"
     r"(?![A-Za-z0-9_])(?=\s*=)"
 )
 _DISCOVERY_STOPWORDS = frozenset({"is", "at", "in", "of", "to", "for"})
 _DISCOVERY_LABEL_PREFIX = re.compile(
     r"(?i)(?:fig(?:ure)?\.?|table|p(?:age)?\.?|eq(?:uation)?\.?|ref(?:erence)?\.?)\s*$"
 )
+_PLAIN_TABLE_ROW = re.compile(
+    r"^\s*(?P<label>[A-Za-z][^()\r\n]{1,80}?)\(\s*"
+    r"(?P<symbol>(?:[εɛΔλ])?[A-Za-z](?:[A-Za-z0-9_]*))\s*\)\s+"
+    r"(?P<value>[-+]?(?:\d+\.\d+|\d+|\.\d+)(?:[eE][+-]?\d+)?)\s*$"
+)
+_DIMENSIONLESS_LABEL = re.compile(
+    r"(?i)(?:dielectric\s+constant|permittivity|loss\s+tangent|vswr|ratio|factor)"
+)
+
+
+def _iter_plain_table_rows(norm: str) -> list[dict[str, Any]]:
+    """Extract parameter rows from pypdf-style plain-text tables with a single header unit."""
+    lines = norm.splitlines(keepends=True)
+    starts: list[int] = []
+    cursor = 0
+    for line in lines:
+        starts.append(cursor)
+        cursor += len(line)
+    out: list[dict[str, Any]] = []
+    index = 0
+    while index < len(lines):
+        raw = lines[index].strip()
+        if not raw or raw.startswith("|"):
+            index += 1
+            continue
+        header_matches = list(_HEADER_UNIT.finditer(raw))
+        units = {_normalize_unit(m.group(1)) for m in header_matches if _normalize_unit(m.group(1))}
+        if len(units) != 1 or len(raw) > 80:
+            index += 1
+            continue
+        header_unit = next(iter(units))
+        row_at = index + 1
+        blanks = 0
+        while row_at < len(lines):
+            row_text = lines[row_at].strip()
+            if not row_text:
+                blanks += 1
+                if blanks > 1:
+                    break
+                row_at += 1
+                continue
+            blanks = 0
+            if row_text.startswith("|"):
+                break
+            m = _PLAIN_TABLE_ROW.match(row_text)
+            if m:
+                label = m.group("label").strip()
+                symbol = m.group("symbol").strip()
+                value = m.group("value").strip()
+                unit = None if _DIMENSIONLESS_LABEL.search(label) else header_unit
+                char_start = starts[row_at]
+                char_end = char_start + len(lines[row_at].rstrip("\r\n"))
+                out.append(
+                    {
+                        "symbol": symbol,
+                        "symbol_raw": f"{label} ({symbol})",
+                        "value": value,
+                        "unit": unit,
+                        "snippet": row_text,
+                        "char_start": char_start,
+                        "char_end": char_end,
+                    }
+                )
+                row_at += 1
+                continue
+            # Allow non-symbol numeric rows (e.g. "Inner radius of co-axial feed 0.12") inside same table.
+            if re.match(r"^[A-Za-z][^.\r\n]{2,60}\s+[-+]?(?:\d+\.\d+|\d+)\s*$", row_text):
+                row_at += 1
+                continue
+            break
+        index = max(row_at, index + 1)
+    return out
 
 
 def discover_candidate_symbols(
     pages: list[dict[str, Any]], *, max_symbols: int = 40
 ) -> list[str]:
-    """Discover explicitly assigned ASCII parameter names in first-appearance order."""
+    """Discover explicitly assigned parameter names (inline and table rows) in first-appearance order."""
     if type(max_symbols) is not int or max_symbols < 1:
         raise ValueError("max_symbols must be a positive integer")
     discovered: list[str] = []
@@ -372,8 +475,16 @@ def discover_candidate_symbols(
             prefix = norm[max(0, match.start() - 16) : match.start()]
             if _DISCOVERY_LABEL_PREFIX.search(prefix):
                 continue
-            symbol_match = re.match(r"[A-Za-z](?:[A-Za-z0-9]*(?:_[A-Za-z0-9]+)*)?", symbol)
-            if symbol_match is None or _extract_assignment(norm, match) is None:
+            if _extract_assignment(norm, match) is None:
+                continue
+            seen.add(folded)
+            discovered.append(symbol)
+            if len(discovered) >= max_symbols:
+                return discovered
+        for row in _iter_plain_table_rows(norm):
+            symbol = row["symbol"]
+            folded = symbol.casefold()
+            if folded in seen or folded in _DISCOVERY_STOPWORDS:
                 continue
             seen.add(folded)
             discovered.append(symbol)
@@ -423,6 +534,7 @@ def find_symbol_mentions(
                     mention["bound_value"] = bound
                 hits.append(mention)
         hits.extend(_markdown_table_mentions(page, norm, patterns))
+        hits.extend(_plain_table_mentions(page, norm, patterns))
     return hits
 
 
@@ -528,6 +640,51 @@ def _markdown_table_mentions(
                 )
             row_at += 1
         index = row_at
+    return mentions
+
+
+def _plain_table_mentions(
+    page: dict[str, Any],
+    norm: str,
+    patterns: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Extract parameter mentions from pypdf-style plain-text tables."""
+    mentions: list[dict[str, Any]] = []
+    wanted_exact = {sym: sym for sym in patterns}
+    wanted_fold = {sym.casefold(): sym for sym in patterns}
+    for row in _iter_plain_table_rows(norm):
+        raw_sym = row["symbol"]
+        target = wanted_exact.get(raw_sym) or wanted_fold.get(raw_sym.casefold())
+        if target is None:
+            continue
+        unit = row["unit"]
+        value = row["value"]
+        mentions.append(
+            {
+                "symbol": target,
+                "symbol_raw": row["symbol_raw"],
+                "page": page.get("page"),
+                "doc_id": page.get("doc_id"),
+                "case_id": page.get("case_id"),
+                "source_hash": page.get("source_hash"),
+                "extraction_method": page.get("extraction_method"),
+                "snippet": row["snippet"],
+                "gaps": list(page.get("gaps") or []),
+                "char_start": row["char_start"],
+                "char_end": row["char_end"],
+                "status": "candidate",
+                "bound_value": {
+                    "raw": f"{value} {unit}" if unit else value,
+                    "value": value,
+                    "unit": unit,
+                    "binding": "table_cell_assignment",
+                    "unit_known": unit is not None,
+                    "dimension_complete": unit is not None,
+                    "char_start": row["char_start"],
+                    "char_end": row["char_end"],
+                },
+            }
+        )
     return mentions
 
 
@@ -966,6 +1123,8 @@ def build_parameter_evidence_table(
     chunks: list[Any] | None = None,
     processing_version: str | None = None,
 ) -> dict[str, Any]:
+    if alias_config is None and workspace is not None:
+        alias_config = load_case_symbol_aliases(workspace, case_id)
     if symbols is not None:
         selected_symbols = symbols
         symbol_mode = "explicit"
